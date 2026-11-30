@@ -23,11 +23,12 @@ public sealed partial class OpenApiFixer
             files[path] = source;
             CollectGeneratedClasses(source, classes);
         }
+        var unionsByNamespace = new Dictionary<string, Dictionary<string, string>>(StringComparer.Ordinal);
         var enums = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach ((string path, string source) in files)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            string repaired = RepairGeneratedMissingProperties(source, schemas, classes, enums);
+            string repaired = RepairGeneratedMissingProperties(source, schemas, classes, enums, unionsByNamespace);
             if (repaired != source) await File.WriteAllTextAsync(path, repaired, cancellationToken);
         }
         foreach ((string fullName, string source) in enums)

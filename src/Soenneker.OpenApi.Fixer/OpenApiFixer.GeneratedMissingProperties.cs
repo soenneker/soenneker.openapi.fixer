@@ -10,7 +10,8 @@ namespace Soenneker.OpenApi.Fixer;
 
 public sealed partial class OpenApiFixer
 {
-    private static string RepairGeneratedMissingProperties(string source, JsonObject? schemas, Dictionary<string, string> classes, Dictionary<string, string> newEnums)
+    private static string RepairGeneratedMissingProperties(string source, JsonObject? schemas, Dictionary<string, string> classes, Dictionary<string, string> newEnums,
+        Dictionary<string, Dictionary<string, string>> unionsByNamespace)
     {
         const string dictionary = @"return new Dictionary<string, Action<IParseNode>>(?:\([0-9]+\))?\s*\{";
         Match declaration = Regex.Match(source, @"public partial class (?<name>\w+)[^{]+\{");
@@ -50,18 +51,13 @@ public sealed partial class OpenApiFixer
         foreach (string wire in properties.Select(p => p.Key).ToArray())
             if (existingFields.Contains(wire)) properties.Remove(wire);
         if (properties.Count == 0) return source;
-        string Shape(JsonObject value) => new JsonObject(value.Where(p => p.Key is not ("description" or "title" or "example" or "examples" or "default" or "deprecated") && !p.Key.StartsWith("x-", StringComparison.Ordinal))
-            .Select(p => new KeyValuePair<string, JsonNode?>(p.Key, p.Value?.DeepClone()))).ToJsonString();
         (string Type, string Read, string Write, bool ValueType, bool Object) Field(JsonNode? node, string hint, int depth = 0)
         {
             JsonObject? target = Resolve(node);
             string? referenceName = (node as JsonObject)?["$ref"]?.GetValue<string>().Split('/').Last();
-            string? model = referenceName == null ? null : classes.Keys.FirstOrDefault(k => k == space + "." + referenceName);
-            if (model == null && target != null && (target["oneOf"] ?? target["anyOf"]) is JsonArray)
-            {
-                string shape = Shape(target);
-                model = classes.Keys.FirstOrDefault(k => k.StartsWith(space + ".", StringComparison.Ordinal) && schemas[k[(space.Length + 1)..]] is JsonObject candidate && Shape(candidate) == shape);
-            }
+            string? model = referenceName == null ? null : space + "." + referenceName;
+            if (model == null || !classes.ContainsKey(model))
+                model = target != null && (target["oneOf"] ?? target["anyOf"]) is JsonArray ? FindUnionModel(space, target, schemas, classes, unionsByNamespace) : null;
             if (model != null)
             {
                 string type = "global::" + model;
@@ -125,4 +121,25 @@ public sealed partial class OpenApiFixer
         source = Regex.Replace(source, dictionary, match => match.Value + "\n" + reads);
         return source.Replace("            writer.WriteAdditionalData(AdditionalData);", writes + "            writer.WriteAdditionalData(AdditionalData);", StringComparison.Ordinal);
     }
+
+    private static string? FindUnionModel(string space, JsonObject target, JsonObject schemas, Dictionary<string, string> classes,
+        Dictionary<string, Dictionary<string, string>> unionsByNamespace)
+    {
+        if (!unionsByNamespace.TryGetValue(space, out var models))
+        {
+            models = new Dictionary<string, string>(StringComparer.Ordinal);
+            string prefix = space + ".";
+            foreach (string name in classes.Keys)
+            {
+                if (name.StartsWith(prefix, StringComparison.Ordinal) && schemas[name[prefix.Length..]] is JsonObject candidate &&
+                    (candidate["oneOf"] ?? candidate["anyOf"]) is JsonArray)
+                    models.TryAdd(SchemaShape(candidate), name);
+            }
+            unionsByNamespace.Add(space, models);
+        }
+        return models.GetValueOrDefault(SchemaShape(target));
+    }
+
+    private static string SchemaShape(JsonObject value) => new JsonObject(value.Where(p => p.Key is not ("description" or "title" or "example" or "examples" or "default" or "deprecated") && !p.Key.StartsWith("x-", StringComparison.Ordinal))
+            .Select(p => new KeyValuePair<string, JsonNode?>(p.Key, p.Value?.DeepClone()))).ToJsonString();
 }

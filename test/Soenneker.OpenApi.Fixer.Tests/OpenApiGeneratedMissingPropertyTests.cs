@@ -51,14 +51,15 @@ public sealed class OpenApiGeneratedMissingPropertyTests
             }
             """;
         JsonObject schemas = JsonNode.Parse("""{"Node":{"properties":{"label & name":{"type":"string"}},"allOf":[{"$ref":"#/components/schemas/Base"}]},"Base":{"properties":{"label & name":{"type":"string"},"count":{"type":"integer","format":"int64"}}}}""")!.AsObject();
+        var unions = new Dictionary<string, Dictionary<string, string>>();
         var enums = new Dictionary<string, string>();
         var classes = new Dictionary<string, string>();
         MethodInfo repair = typeof(OpenApiFixer).GetMethod("RepairGeneratedMissingProperties", BindingFlags.NonPublic | BindingFlags.Static)!;
-        string result = (string)repair.Invoke(null, [source, schemas, classes, enums])!;
+        string result = (string)repair.Invoke(null, [source, schemas, classes, enums, unions])!;
         await Assert.That(result).Contains("public long? Count");
         await Assert.That(result).Contains("WriteLongValue(\"count\", Count)");
         await Assert.That(result).DoesNotContain("public string? Label");
-        await Assert.That((string)repair.Invoke(null, [result, schemas, classes, enums])!).IsEqualTo(result);
+        await Assert.That((string)repair.Invoke(null, [result, schemas, classes, enums, unions])!).IsEqualTo(result);
     }
 
     [Test]
@@ -81,17 +82,18 @@ public sealed class OpenApiGeneratedMissingPropertyTests
             }
             """;
         JsonObject schemas = JsonNode.Parse("""{"Node":{"type":"object","properties":{"label":{"type":"string"},"children":{"type":"array","items":{"$ref":"#/components/schemas/Node"}},"operator":{"$ref":"#/components/schemas/NodeOperator"}}},"NodeOperator":{"type":"string","enum":["NODE"]}}""")!.AsObject();
+        var unions = new Dictionary<string, Dictionary<string, string>>();
         var enums = new Dictionary<string, string>();
         var classes = new Dictionary<string, string> { ["Models.Node"] = source };
         MethodInfo repair = typeof(OpenApiFixer).GetMethod("RepairGeneratedMissingProperties", BindingFlags.NonPublic | BindingFlags.Static)!;
         string input = source.Replace("IParseNode>> { };", "IParseNode>>" + capacity + " { };");
-        string result = (string)repair.Invoke(null, [input, schemas, classes, enums])!;
+        string result = (string)repair.Invoke(null, [input, schemas, classes, enums, unions])!;
         await Assert.That(result).Contains("public string? Label");
         await Assert.That(result).Contains("List<global::Models.Node>? Children");
         await Assert.That(result).Contains("GetCollectionOfObjectValues<global::Models.Node>");
         await Assert.That(result).Contains("WriteCollectionOfObjectValues<global::Models.Node>");
         await Assert.That(result).Contains("global::Models.NodeOperator? Operator");
         await Assert.That(enums["Models.NodeOperator"]).Contains("EnumMember(Value = \"NODE\")");
-        await Assert.That((string)repair.Invoke(null, [result, schemas, classes, enums])!).IsEqualTo(result);
+        await Assert.That((string)repair.Invoke(null, [result, schemas, classes, enums, unions])!).IsEqualTo(result);
     }
 }
