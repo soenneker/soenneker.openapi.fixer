@@ -13,6 +13,33 @@ namespace Soenneker.OpenApi.Fixer.Tests;
 public sealed class OpenApiRunnerRegressionTests
 {
     [Test]
+    public async ValueTask Invalid_security_scheme_names_preserve_authentication_requirements(CancellationToken cancellationToken)
+    {
+        const string source = """
+            {"openapi":"3.1.0","info":{"title":"API","version":"1"},"components":{"securitySchemes":{
+              "Scoped API/Key":{"type":"apiKey","name":"AccessKey","in":"header"},
+              "ScopedApiKey":{"type":"http","scheme":"basic"},
+              "alias":{"$ref":"#/components/securitySchemes/Scoped%20API~1Key"}
+            }},"security":[{"Scoped API/Key":["read"],"ScopedApiKey":[]}],
+            "paths":{"/items":{"get":{"security":[{"Scoped API/Key":[]}],"responses":{}}}},
+            "webhooks":{"event":{"post":{"security":[{"Scoped API/Key":[]}],"responses":{}}}},
+            "x-example":{"security":[{"Scoped API/Key":[]}]}}
+            """;
+        var fixer = new OpenApiPreprocessingFixer(NullLogger<OpenApiPreprocessingFixer>.Instance);
+        string output = fixer.Fix(source);
+        JsonNode document = JsonNode.Parse(output)!;
+        JsonNode schemes = document["components"]!["securitySchemes"]!;
+        await Assert.That(schemes["ScopedApiKey2"]!["name"]!.GetValue<string>()).IsEqualTo("AccessKey");
+        await Assert.That(schemes["alias"]!["$ref"]!.GetValue<string>()).IsEqualTo("#/components/securitySchemes/ScopedApiKey2");
+        await Assert.That(document["security"]![0]!["ScopedApiKey2"]![0]!.GetValue<string>()).IsEqualTo("read");
+        await Assert.That(document["security"]![0]!["ScopedApiKey"] is JsonArray).IsTrue();
+        await Assert.That(document["paths"]!["/items"]!["get"]!["security"]![0]!["ScopedApiKey2"] is JsonArray).IsTrue();
+        await Assert.That(document["webhooks"]!["event"]!["post"]!["security"]![0]!["ScopedApiKey2"] is JsonArray).IsTrue();
+        await Assert.That(document["x-example"]!["security"]![0]!["Scoped API/Key"] is JsonArray).IsTrue();
+        await Assert.That(fixer.Fix(output)).IsEqualTo(output);
+    }
+
+    [Test]
     [Arguments(false)]
     [Arguments(true)]
     public async ValueTask Recursive_array_components_keep_a_reference_at_the_cycle(bool mutual, CancellationToken cancellationToken)

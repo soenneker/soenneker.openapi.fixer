@@ -96,7 +96,7 @@ public sealed partial class OpenApiPreprocessingFixer : IOpenApiPreprocessingFix
 
         bool changed = root is JsonObject metadata && NormalizeDocumentMetadata(metadata);
         bool normalizeLegacyNullable = root is JsonObject rootObject && IsOpenApi31OrLater(rootObject);
-        changed |= NormalizePathParameterRequirements(root);
+        changed |= NormalizeDocumentRequirements(root);
         changed |= OpenApiJsonSchemaWalker.Visit(root, (schema, _) => NormalizeSchemaFields(schema, normalizeLegacyNullable), NormalizeMediaTypeKeys,
             normalizeBooleanSchemas: normalizeLegacyNullable);
         if (root is JsonObject responseDocument && options?.InferSchemasFromExamples != false)
@@ -169,12 +169,15 @@ public sealed partial class OpenApiPreprocessingFixer : IOpenApiPreprocessingFix
         }
     }
 
-    private static bool NormalizePathParameterRequirements(JsonNode root)
+    private static bool NormalizeDocumentRequirements(JsonNode root)
     {
         if (root is not JsonObject document)
             return false;
 
-        bool changed = false;
+        Dictionary<string, string>? schemeNames = NormalizeSecuritySchemeNames(document);
+        bool changed = schemeNames != null;
+        if (schemeNames != null)
+            RenameSecurityRequirements(document["security"], schemeNames);
         bool swagger = document.ContainsKey("swagger");
         var pending = new Queue<(JsonObject Path, string? Template)>();
         AddPaths(document["paths"], hasTemplate: true);
@@ -205,6 +208,8 @@ public sealed partial class OpenApiPreprocessingFixer : IOpenApiPreprocessingFix
                 operations.AddRange(additionalOperations.Select(entry => entry.Value).OfType<JsonObject>());
             foreach (JsonObject operation in operations)
             {
+                if (schemeNames != null)
+                    RenameSecurityRequirements(operation["security"], schemeNames);
                 NormalizeParameters(operation, names);
                 if (names != null)
                 {
