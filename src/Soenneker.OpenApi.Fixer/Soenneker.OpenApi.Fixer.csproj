@@ -48,7 +48,7 @@
     <ItemGroup>
         <PackageReference Include="Microsoft.OpenApi" Version="3.11.1" />
         <PackageReference Include="Soenneker.Utils.File" Version="11.0.2374" />
-        <PackageReference Include="Soenneker.Utils.Directory" Version="11.0.1004" />
+        <PackageReference Include="Soenneker.Utils.Directory" Version="11.0.1005" />
     </ItemGroup>
     <ItemGroup>
     </ItemGroup>
