@@ -49,6 +49,17 @@ public sealed class OpenApiFormSerializerTests
         await Assert.That(form).IsEqualTo("repeat=a&repeat=b&csv=a%2Cb&city=London&code=AB&compact=a%2C1%2Cb%2C2&spaces=x%20y&pipes=x%7Cy");
     }
 
+    [Test]
+    public async Task Reserved_delimiters_preserve_literal_escapes_and_unicode()
+    {
+        var body = new FormSerializationTestBody();
+        body.Fields["a/b"] = new[] { "x/%2F", "é&+" };
+        body.Fields["map"] = new Dictionary<string, object> { ["a:b"] = "one?two" };
+        body.Fields["empty"] = new Dictionary<string, object>();
+        string form = await Serialize(body, """{"a/b":{"explode":false,"allowReserved":true},"map":{"explode":false,"allowReserved":true}}""");
+        await Assert.That(form).IsEqualTo("a%2Fb=x/%252F,%C3%A9&+&map=a:b,one?two&empty=");
+    }
+
     private static async Task<string> Serialize(FormSerializationTestBody body, string rules)
     {
         var request = new RequestInformation();
