@@ -11,6 +11,11 @@ public sealed partial class OpenApiFixer
     private static string ProjectComplexFormRequests(string json)
     {
         JsonNode root = JsonNode.Parse(json)!;
+        return ProjectComplexFormRequestsCore(root) ? root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) : json;
+    }
+
+    private static bool ProjectComplexFormRequestsCore(JsonNode root)
+    {
         bool changed = false;
         bool ObjectForm(JsonNode? node, HashSet<JsonObject> active)
         {
@@ -18,7 +23,7 @@ public sealed partial class OpenApiFixer
             if (schema == null || !active.Add(schema)) return false;
             try
             {
-                if (schema["type"]?.ToJsonString() == "\"object\"") return true;
+                if (schema["type"]?.StringOrNull() == "object") return true;
                 foreach (string keyword in new[] { "oneOf", "anyOf" })
                     if (schema[keyword] is JsonArray { Count: > 0 } alternatives)
                         return alternatives.All(branch => ObjectForm(branch, active));
@@ -48,9 +53,9 @@ public sealed partial class OpenApiFixer
                         changed = true;
                         continue;
                     }
-                    if (schema["type"]?.ToJsonString() == "\"string\"" && media["encoding"] == null &&
+                    if (schema["type"]?.StringOrNull() == "string" && media["encoding"] == null &&
                         content.All(p => p.Key is "application/x-www-form-urlencoded" or "text/plain" &&
-                            p.Value is JsonObject alternative && ResolveFormNode(root, alternative["schema"])?["type"]?.ToJsonString() == "\"string\""))
+                            p.Value is JsonObject alternative && ResolveFormNode(root, alternative["schema"])?["type"]?.StringOrNull() == "string"))
                     {
                         // A string here is already encoded form data, not an object to encode again.
                         JsonObject rawBody = body.DeepClone().AsObject();
@@ -85,6 +90,6 @@ public sealed partial class OpenApiFixer
                     changed = true;
                 }
         }
-        return changed ? root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) : json;
+        return changed;
     }
 }

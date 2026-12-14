@@ -3,6 +3,8 @@ using Microsoft.OpenApi;
 using Microsoft.OpenApi.Reader;
 using Soenneker.Extensions.ValueTask;
 using System;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Collections.Generic;
 using System.IO;
 using System.Diagnostics;
@@ -20,6 +22,17 @@ namespace Soenneker.OpenApi.Fixer;
 
 public sealed partial class OpenApiFixer : IOpenApiFixer
 {
+    private static readonly string[] OneOfFirst = ["oneOf", "anyOf"];
+    private static readonly string[] AnyOfFirst = ["anyOf", "oneOf"];
+
+    private static string ReserveJsonSchemaName(JsonObject schemas, ref HashSet<string>? knownNames, string baseName, string suffix)
+    {
+        knownNames ??= new HashSet<string>(schemas.Select(p => p.Key), StringComparer.OrdinalIgnoreCase);
+        string key = OpenApiNameNormalizer.ReserveComponentName(knownNames, baseName, suffix);
+        knownNames.Add(key);
+        return key;
+    }
+
     private readonly ILogger<OpenApiFixer> _logger;
 
     private readonly IOpenApiDescriptionFixer _descriptionFixer;
@@ -257,43 +270,49 @@ public sealed partial class OpenApiFixer : IOpenApiFixer
             // The OpenAPI serializer can write decoded control characters back into string values.
             // Canonicalize once more before the JSON-based post-processing passes.
             json = _preprocessingFixer.Fix(json, options);
-            json = RestoreUnrecognizedSchemaKeywords(json);
-            json = CollapseAnnotationOnlyAllOfWrappers(json);
-            json = OpenApiJsonCompositionNormalizer.Normalize(json);
-            json = HoistNegationOnlyAllOfBranches(json);
+            // Preserve the original text if no pass changes the document. Each pass observes
+            // changes made by earlier passes without a serialization and parse between them.
+            JsonNode root = JsonNode.Parse(json)!;
+            bool changed = RestoreUnrecognizedSchemaKeywords(root);
+            changed |= CollapseAnnotationOnlyAllOfWrappers(root);
+            changed |= OpenApiJsonCompositionNormalizer.NormalizeCore(root);
+            changed |= HoistNegationOnlyAllOfBranches(root);
 
             // Microsoft.OpenApi 3.10 preserves JSON Schema multi-type arrays. Kiota recursively treats unions with
             // multiple non-null types as polymorphic models, so express the same constraint as an explicit anyOf.
-            json = NormalizeKiotaIncompatibleMultiTypes(json);
+            changed |= NormalizeKiotaIncompatibleMultiTypesCore(root);
             if (options.FlattenCompatibleObjectAlternatives)
-                json = ProjectCompatibleObjectAlternatives(json);
-            json = NormalizeDisjointObjectArrayUnions(json);
-            json = NormalizeGeneratorUnionIntersections(json);
-            json = NormalizeEquivalentArrayIntersections(json);
-            json = PreserveGeneratorUnionBranches(json);
-            json = NormalizeExplicitFormMediaTypes(json);
-            json = FlattenFixedDeepObjectForms(json);
-            json = NormalizeKiotaQueryParameters(json);
-            if (options.NormalizeIntegerRanges) json = NormalizeIntegerRanges(json);
-            json = NormalizeKiotaResponseCompatibility(json, options);
-            json = CorrectKnownProviderOperations(json);
-            json = NormalizeMalformedDiscriminatorTags(json);
-            json = NormalizeNullableEnumValues(json);
-            json = NormalizeUnresolvedServerVariables(json);
+                changed |= ProjectCompatibleObjectAlternatives(root);
+            changed |= NormalizeDisjointObjectArrayUnionsCore(root);
+            changed |= NormalizeGeneratorUnionIntersectionsCore(root);
+            changed |= NormalizeEquivalentArrayIntersectionsCore(root);
+            changed |= PreserveGeneratorUnionBranchesCore(root);
+            changed |= NormalizeExplicitFormMediaTypesCore(root);
+            changed |= FlattenFixedDeepObjectForms(root);
+            changed |= NormalizeKiotaQueryParametersCore(root);
+            if (options.NormalizeIntegerRanges) changed |= NormalizeIntegerRangesCore(root);
+            changed |= NormalizeKiotaResponseCompatibilityCore(root, options);
+            changed |= CorrectKnownProviderOperationsCore(root);
+            changed |= NormalizeMalformedDiscriminatorTagsCore(root);
+            changed |= NormalizeNullableEnumValuesCore(root);
+            changed |= NormalizeUnresolvedServerVariablesCore(root);
             if (options.ProjectDivergentSuccessResponses)
-                json = ProjectDivergentSuccessResponses(json);
+                changed |= ProjectDivergentSuccessResponsesCore(root);
 
             if (options.ReconcileSchemaExamples)
-                json = ReconcileSchemaExamples(json);
+                changed |= ReconcileSchemaExamplesCore(root);
 
             // Add enum member names for symbol-only values so Kiota can generate valid identifiers directly from the fixed spec.
-            json = InlineScalarReferences(json);
-            json = InjectKiotaEnumValueNames(json);
-            json = ShareEquivalentUnionReferences(json);
-            json = NormalizeNullableObjectUnions(json);
-            if (options.ProjectTaggedObjectUnions) json = ProjectTaggedObjectUnions(json);
-            if (options.ProjectComplexFormRequests) json = ProjectComplexFormRequests(json);
-            json = NormalizeClientSchemaCleanup(json, options);
+            changed |= InlineScalarReferencesCore(root);
+            changed |= InjectKiotaEnumValueNamesCore(root);
+            changed |= ShareEquivalentUnionReferencesCore(root);
+            changed |= NormalizeNullableObjectUnionsCore(root);
+            if (options.ProjectTaggedObjectUnions) changed |= ProjectTaggedObjectUnionsCore(root);
+            if (options.ProjectComplexFormRequests) changed |= ProjectComplexFormRequestsCore(root);
+            changed |= NormalizeClientSchemaCleanupCore(root, options);
+
+            if (changed)
+                json = root.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
 
             string fullTargetPath = Path.GetFullPath(targetFilePath);
             string temporaryTargetPath = $"{fullTargetPath}.{Guid.NewGuid()}.tmp";

@@ -65,7 +65,7 @@ public sealed partial class OpenApiFixer
         bool ObjectShape(JsonObject target, HashSet<JsonObject> seen)
         {
             if (!seen.Add(target)) return false;
-            if (target["type"]?.ToJsonString() == "\"object\"") return true;
+            if (target["type"]?.StringOrNull() == "object") return true;
             if (target["allOf"] is JsonArray intersections)
                 return intersections.Any(shape => Resolve(shape) is JsonObject child && ObjectShape(child, new HashSet<JsonObject>(seen)));
             if ((target["anyOf"] ?? target["oneOf"]) is JsonArray shapes)
@@ -111,7 +111,7 @@ public sealed partial class OpenApiFixer
             {
                 string itemType = type[5..^1];
                 JsonObject? candidate = alternatives.Select(Resolve).FirstOrDefault(branch =>
-                    branch?["type"]?.ToJsonString() == "\"array\"" && branch["items"]?["$ref"] is JsonValue reference &&
+                    branch?["type"]?.StringOrNull() == "array" && branch["items"]?["$ref"] is JsonValue reference &&
                     reference.TryGetValue(out string? path) && path.StartsWith("#/components/schemas/", StringComparison.Ordinal) &&
                     itemType.EndsWith("." + path[21..].Replace("~1", "/").Replace("~0", "~"), StringComparison.Ordinal));
                 if (candidate != null) arrayBranches[property] = candidate;

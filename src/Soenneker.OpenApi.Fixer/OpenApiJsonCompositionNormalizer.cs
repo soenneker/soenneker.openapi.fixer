@@ -9,23 +9,41 @@ namespace Soenneker.OpenApi.Fixer;
 
 internal static class OpenApiJsonCompositionNormalizer
 {
+    private static readonly string[] UnionKeywords = ["anyOf", "oneOf"];
+    private static readonly string[] CompositionKeywords = ["anyOf", "oneOf", "allOf"];
+
     private const JsonSchemaType AllTypes = JsonSchemaType.Null | JsonSchemaType.Boolean | JsonSchemaType.Integer |
                                            JsonSchemaType.Number | JsonSchemaType.String | JsonSchemaType.Array | JsonSchemaType.Object;
 
     internal static string Normalize(string json)
     {
+        JsonNode root = JsonNode.Parse(json)!;
+        return NormalizeCore(root) ? root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) : json;
+    }
+
+    internal static bool NormalizeCore(JsonNode root)
+    {
+        string? previous = null;
         for (int pass = 0; pass < 16; pass++)
         {
-            string normalized = NormalizePass(json);
-            if (normalized == json) return json;
-            json = normalized;
+            if (!NormalizePass(root))
+                return pass != 0;
+
+            // Most inputs stabilize after one rewrite. Only compare consecutive snapshots for repeated changes.
+            if (pass == 0)
+                continue;
+
+            // Some rewrites report a change but produce an equivalent document.
+            string current = root.ToJsonString();
+            if (current == previous)
+                return true;
+            previous = current;
         }
         throw new InvalidOperationException("Schema composition normalization did not converge.");
     }
 
-    private static string NormalizePass(string json)
+    private static bool NormalizePass(JsonNode root)
     {
-        JsonNode root = JsonNode.Parse(json)!;
         JsonObject? components = root["components"]?["schemas"] as JsonObject;
         var active = new HashSet<JsonObject>(ReferenceEqualityComparer.Instance);
         var completed = new HashSet<JsonObject>(ReferenceEqualityComparer.Instance);
@@ -33,11 +51,11 @@ internal static class OpenApiJsonCompositionNormalizer
 
         JsonObject? Resolve(JsonNode? node)
         {
-            var refs = new HashSet<string>(StringComparer.Ordinal);
+            HashSet<string>? refs = null;
             while (node is JsonObject reference && reference.Count == 1 && reference["$ref"] is JsonValue value)
             {
                 string id = value.GetValue<string>();
-                if (!id.StartsWith("#/components/schemas/", StringComparison.Ordinal) || !refs.Add(id)) return null;
+                if (!id.StartsWith("#/components/schemas/", StringComparison.Ordinal) || !(refs ??= new HashSet<string>(StringComparer.Ordinal)).Add(id)) return null;
                 node = components?[id[21..].Replace("~1", "/").Replace("~0", "~")];
             }
             if (node is not JsonObject result || active.Contains(result)) return null;
@@ -83,7 +101,7 @@ internal static class OpenApiJsonCompositionNormalizer
             if (schema["allOf"] is JsonArray intersection)
                 foreach (JsonNode? branch in intersection)
                     if (Resolve(branch) is JsonObject target) types &= AllowedTypes(target, seen);
-            foreach (string key in new[] { "anyOf", "oneOf" })
+            foreach (string key in UnionKeywords)
                 if (schema[key] is JsonArray union)
                 {
                     JsonSchemaType alternatives = 0;
@@ -124,12 +142,12 @@ internal static class OpenApiJsonCompositionNormalizer
             if (completed.Contains(schema) || !active.Add(schema)) return;
             try
             {
-                foreach (string keyword in new[] { "anyOf", "oneOf" })
+                foreach (string keyword in UnionKeywords)
                 {
                     if (schema[keyword] is not JsonArray { Count: 1 } single ||
                         !schema.All(p => Annotation(p.Key) || p.Key == keyword) || Resolve(single[0]) is not JsonObject target) continue;
                     JsonObject singleReplacement = target.DeepClone().AsObject();
-                    if (target["type"]?.ToJsonString() == "\"string\"" && target["enum"] == null) singleReplacement["x-client-inline-scalar"] = true;
+                    if (target["type"]?.StringOrNull() == "string" && target["enum"] == null) singleReplacement["x-client-inline-scalar"] = true;
                     foreach ((string key, JsonNode? value) in schema)
                         if (Annotation(key)) singleReplacement[key] = value?.DeepClone();
                     schema.Clear();
@@ -142,7 +160,7 @@ internal static class OpenApiJsonCompositionNormalizer
                     changed = true;
                     return;
                 }
-                foreach (string keyword in new[] { "anyOf", "oneOf" })
+                foreach (string keyword in UnionKeywords)
                 {
                     if (schema[keyword] is not JsonArray union || union.Count == 0 ||
                         !schema.All(p => Annotation(p.Key) || p.Key is "type" or "nullable" || p.Key == keyword)) continue;
@@ -342,7 +360,7 @@ internal static class OpenApiJsonCompositionNormalizer
         }
 
         OpenApiJsonSchemaWalker.Visit(root, (schema, _) => { Visit(schema); return false; });
-        return changed ? root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) : json;
+        return changed;
     }
 
     private static bool Annotation(string key) => key is "title" or "description" or "default" or "example" or "examples" or
@@ -372,7 +390,7 @@ internal static class OpenApiJsonCompositionNormalizer
                 if (types[index]?.GetValue<string>() == "null") types.RemoveAt(index);
             if (types.Count == 1) result["type"] = types[0]!.DeepClone();
         }
-        foreach (string key in new[] { "anyOf", "oneOf", "allOf" })
+        foreach (string key in CompositionKeywords)
             if (result[key] is JsonArray branches)
                 for (int index = 0; index < branches.Count; index++)
                     if (branches[index] is JsonObject branch) branches[index] = WithoutNull(branch);

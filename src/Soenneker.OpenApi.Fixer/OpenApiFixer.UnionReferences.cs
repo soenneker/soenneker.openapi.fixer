@@ -11,7 +11,12 @@ public sealed partial class OpenApiFixer
     private static string ShareEquivalentUnionReferences(string json)
     {
         JsonNode root = JsonNode.Parse(json)!;
-        if (root["components"]?["schemas"] is not JsonObject schemas) return json;
+        return ShareEquivalentUnionReferencesCore(root) ? root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) : json;
+    }
+
+    private static bool ShareEquivalentUnionReferencesCore(JsonNode root)
+    {
+        if (root["components"]?["schemas"] is not JsonObject schemas) return false;
         var canonical = new Dictionary<string, string>(StringComparer.Ordinal);
         var aliases = new Dictionary<string, string>(StringComparer.Ordinal);
         string Reference(string name) => "#/components/schemas/" + name.Replace("~", "~0").Replace("/", "~1");
@@ -25,13 +30,13 @@ public sealed partial class OpenApiFixer
             if (canonical.TryGetValue(signature, out string? existing)) aliases[reference] = existing;
             else canonical[signature] = reference;
         }
-        if (aliases.Count == 0) return json;
+        if (aliases.Count == 0) return false;
         bool changed = OpenApiJsonSchemaWalker.Visit(root, (schema, _) =>
         {
             if (schema["$ref"] is not JsonValue value || !value.TryGetValue<string>(out string? reference) || !aliases.TryGetValue(reference, out string? target)) return false;
             schema["$ref"] = target;
             return true;
         });
-        return changed ? root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) : json;
+        return changed;
     }
 }

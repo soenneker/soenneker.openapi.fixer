@@ -10,6 +10,11 @@ public sealed partial class OpenApiFixer
     private static string NormalizeDisjointObjectArrayUnions(string json)
     {
         JsonNode root = JsonNode.Parse(json)!;
+        return NormalizeDisjointObjectArrayUnionsCore(root) ? root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) : json;
+    }
+
+    private static bool NormalizeDisjointObjectArrayUnionsCore(JsonNode root)
+    {
         JsonObject? schemas = root["components"]?["schemas"] as JsonObject;
 
         string? GetNonNullableType(JsonNode? node)
@@ -21,7 +26,7 @@ public sealed partial class OpenApiFixer
                 if (!id.StartsWith("#/components/schemas/", StringComparison.Ordinal) || !seen.Add(id)) return null;
                 node = schemas?[id[21..].Replace("~1", "/").Replace("~0", "~")];
             }
-            if (node is not JsonObject schema || schema["nullable"]?.ToJsonString() == "true") return null;
+            if (node is not JsonObject schema || schema["nullable"]?.BooleanOrNull() == true) return null;
             return schema["type"] is JsonValue type && type.TryGetValue(out string? name) ? name : null;
         }
 
@@ -40,6 +45,6 @@ public sealed partial class OpenApiFixer
             schema["anyOf"] = branches;
             return true;
         });
-        return changed ? root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) : json;
+        return changed;
     }
 }

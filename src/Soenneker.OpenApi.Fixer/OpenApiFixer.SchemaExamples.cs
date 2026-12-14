@@ -11,6 +11,11 @@ public sealed partial class OpenApiFixer
     private static string ReconcileSchemaExamples(string json)
     {
         JsonNode root = JsonNode.Parse(json)!;
+        return ReconcileSchemaExamplesCore(root) ? root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) : json;
+    }
+
+    private static bool ReconcileSchemaExamplesCore(JsonNode root)
+    {
         JsonObject? schemas = root["components"]?["schemas"] as JsonObject;
         JsonObject? Resolve(JsonNode? node)
         {
@@ -40,7 +45,7 @@ public sealed partial class OpenApiFixer
                     "number" => value is JsonValue v && v.TryGetValue<double>(out _),
                     _ => false
                 };
-                if (!shape && !(value == null && schema["nullable"]?.ToJsonString() == "true")) return false;
+                if (!shape && !(value == null && schema["nullable"]?.BooleanOrNull() == true)) return false;
             }
             foreach (string key in new[] { "oneOf", "anyOf" })
                 if (schema[key] is JsonArray branches && !branches.Any(b => Resolve(b) is JsonObject child && Matches(child, value, depth + 1))) return false;
@@ -52,7 +57,7 @@ public sealed partial class OpenApiFixer
                     foreach ((string key, JsonNode? fieldValue) in data)
                     {
                         if (Resolve(fields[key]) is JsonObject field && !Matches(field, fieldValue, depth + 1)) return false;
-                        if (!fields.ContainsKey(key) && schema["additionalProperties"]?.ToJsonString() == "false") return false;
+                        if (!fields.ContainsKey(key) && schema["additionalProperties"]?.BooleanOrNull() == false) return false;
                     }
             }
             if (value is JsonArray entries && Resolve(schema["items"]) is JsonObject item && entries.Any(v => !Matches(item, v, depth + 1))) return false;
@@ -65,7 +70,7 @@ public sealed partial class OpenApiFixer
             if (schema["$ref"] != null) { if (Resolve(schema) is JsonObject target) Observe(target, sample, depth + 1); return; }
             // Some document stores label their 24-hex identifiers as UUIDs. Keeping Guid here
             // silently turns the provider's own identifiers into null during deserialization.
-            if (schema["format"]?.ToJsonString() == "\"uuid\"" && sample is JsonValue scalar && scalar.TryGetValue<string>(out string? text) &&
+            if (schema["format"]?.StringOrNull() == "uuid" && sample is JsonValue scalar && scalar.TryGetValue<string>(out string? text) &&
                 text.Length == 24 && text.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f' or >= 'A' and <= 'F'))
             {
                 schema["x-client-original-format"] = "uuid";
@@ -91,7 +96,7 @@ public sealed partial class OpenApiFixer
         });
         bool changed = OpenApiJsonSchemaWalker.Visit(root, (schema, schemaPath) =>
         {
-            if (schema["x-stainless-any"]?.ToJsonString() == "true" && schema["type"]?.ToJsonString() == "\"object\"" &&
+            if (schema["x-stainless-any"]?.BooleanOrNull() == true && schema["type"]?.StringOrNull() == "object" &&
                 schema.All(p => p.Key is "type" or "description" or "title" or "example" or "examples" or "readOnly" or "writeOnly" || p.Key.StartsWith("x-", StringComparison.Ordinal)))
             {
                 schema["x-client-original-type"] = "object";
@@ -99,7 +104,7 @@ public sealed partial class OpenApiFixer
                 schema.Remove("type");
                 return true;
             }
-            if (schema["example"] is not JsonValue example || schema["type"]?.ToJsonString() != "\"object\"") return false;
+            if (schema["example"] is not JsonValue example || schema["type"]?.StringOrNull() != "object") return false;
             JsonNode? replacement = null;
             string? repair = null;
             if (example.TryGetValue<string>(out string? text))
@@ -111,7 +116,7 @@ public sealed partial class OpenApiFixer
                 }
                 catch (JsonException) { }
                 if (replacement == null && text.StartsWith('/') && schema["properties"] is JsonObject { Count: 1 } pointerFields &&
-                    Resolve(pointerFields["pointer"])?["type"]?.ToJsonString() == "\"string\"")
+                    Resolve(pointerFields["pointer"])?["type"]?.StringOrNull() == "string")
                 {
                     var pointer = new JsonObject { ["pointer"] = text };
                     if (Matches(schema, pointer)) { replacement = pointer; repair = "wrapped-json-pointer"; }
@@ -144,7 +149,7 @@ public sealed partial class OpenApiFixer
             schema["x-client-example-repair"] = repair;
             return true;
         });
-        return changed || formatChanged ? root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) : json;
+        return changed || formatChanged;
     }
 }
 

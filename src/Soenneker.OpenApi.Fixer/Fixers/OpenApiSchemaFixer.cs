@@ -732,9 +732,10 @@ public sealed class OpenApiSchemaFixer : IOpenApiSchemaFixer
 
         if (schema.Properties != null)
         {
-            schema.Properties = schema.Properties.GroupBy(p => p.Key)
-                                      .ToDictionary(g => g.Key, g => g.First()
-                                                                      .Value);
+            var properties = new Dictionary<string, IOpenApiSchema>(schema.Properties.Count);
+            foreach ((string key, IOpenApiSchema property) in schema.Properties)
+                properties.TryAdd(key, property);
+            schema.Properties = properties;
 
             foreach (IOpenApiSchema? prop in schema.Properties.Values)
             {
@@ -755,34 +756,21 @@ public sealed class OpenApiSchemaFixer : IOpenApiSchemaFixer
             RemoveEmptyCompositionObjects(concreteAdditional, visited);
         }
 
-        if (schema.AllOf != null)
-        {
-            schema.AllOf = schema.AllOf.Where(s => s != null && !IsSchemaEmpty(s))
-                                 .ToList();
-            if (!schema.AllOf.Any())
-            {
-                schema.AllOf = null;
-            }
-        }
+        schema.AllOf = FilterBranches(schema.AllOf);
+        schema.OneOf = FilterBranches(schema.OneOf);
+        schema.AnyOf = FilterBranches(schema.AnyOf);
 
-        if (schema.OneOf != null)
+        IList<IOpenApiSchema>? FilterBranches(IList<IOpenApiSchema>? branches)
         {
-            schema.OneOf = schema.OneOf.Where(s => s != null && !IsSchemaEmpty(s))
-                                 .ToList();
-            if (!schema.OneOf.Any())
-            {
-                schema.OneOf = null;
-            }
-        }
+            if (branches is not { Count: > 0 })
+                return null;
 
-        if (schema.AnyOf != null)
-        {
-            schema.AnyOf = schema.AnyOf.Where(s => s != null && !IsSchemaEmpty(s))
-                                 .ToList();
-            if (!schema.AnyOf.Any())
-            {
-                schema.AnyOf = null;
-            }
+            var retained = new List<IOpenApiSchema>(branches.Count);
+            foreach (IOpenApiSchema branch in branches)
+                if (branch != null && !IsSchemaEmpty(branch))
+                    retained.Add(branch);
+
+            return retained.Count == 0 ? null : retained;
         }
     }
 

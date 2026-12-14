@@ -8,9 +8,8 @@ namespace Soenneker.OpenApi.Fixer;
 
 public sealed partial class OpenApiFixer
 {
-    private static string FlattenFixedDeepObjectForms(string json)
+    private static bool FlattenFixedDeepObjectForms(JsonNode root)
     {
-        JsonNode root = JsonNode.Parse(json)!;
         bool changed = false;
         foreach (string section in new[] { "paths", "webhooks" })
         {
@@ -71,7 +70,7 @@ public sealed partial class OpenApiFixer
                 }
             }
         }
-        return changed ? root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) : json;
+        return changed;
     }
 
     private static JsonObject? ResolveFormNode(JsonNode root, JsonNode? node)

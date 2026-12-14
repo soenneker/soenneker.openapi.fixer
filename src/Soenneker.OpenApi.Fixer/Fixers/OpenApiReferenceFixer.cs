@@ -386,9 +386,8 @@ public sealed class OpenApiReferenceFixer : IOpenApiReferenceFixer
 
         var visited = new HashSet<IOpenApiSchema>();
 
-        foreach (string key in contentDict.Keys.ToList())
+        foreach ((string key, IOpenApiMediaType media) in contentDict)
         {
-            IOpenApiMediaType media = contentDict[key];
             IOpenApiSchema? schema = media.Schema;
             if (schema is OpenApiSchemaReference schemaRef && !IsValidSchemaReference(schemaRef, doc))
             {

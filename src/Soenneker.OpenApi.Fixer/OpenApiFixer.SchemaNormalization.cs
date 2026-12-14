@@ -17,270 +17,133 @@ public sealed partial class OpenApiFixer
         if (document.Components?.Schemas is not IDictionary<string, IOpenApiSchema> comps)
             return;
 
-        // 1. Identify pure‐primitive schemas
-        List<string> primitives = comps.Where(kv => kv.Value.Type != null &&
-                                                    (kv.Value.Type == JsonSchemaType.String || kv.Value.Type == JsonSchemaType.Integer ||
-                                                     kv.Value.Type == JsonSchemaType.Boolean || kv.Value.Type == JsonSchemaType.Number) &&
-                                                    (kv.Value.Properties?.Count ?? 0) == 0 && (kv.Value.Enum?.Count ?? 0) == 0 &&
-                                                    (kv.Value.OneOf?.Count ?? 0) == 0 && (kv.Value.AnyOf?.Count ?? 0) == 0 &&
-                                                    (kv.Value.AllOf?.Count ?? 0) == 0 && kv.Value.Items == null)
-                                       .Select(kv => kv.Key)
-                                       .ToList();
+        // Keep the definitions for reference locations that aren't inlined, such as parameter content.
+        var primitives = new Dictionary<string, OpenApiSchema>(StringComparer.Ordinal);
+        foreach ((string key, IOpenApiSchema value) in comps)
+        {
+            if (value is OpenApiSchema schema &&
+                schema.Type is JsonSchemaType.String or JsonSchemaType.Integer or JsonSchemaType.Boolean or JsonSchemaType.Number &&
+                schema.Properties is not { Count: > 0 } && schema.Enum is not { Count: > 0 } &&
+                schema.OneOf is not { Count: > 0 } && schema.AnyOf is not { Count: > 0 } &&
+                schema.AllOf is not { Count: > 0 } && schema.Items == null)
+                primitives.Add(key, (OpenApiSchema)schema.CreateShallowCopy());
+        }
 
-        if (!primitives.Any())
+        if (primitives.Count == 0)
             return;
 
-        foreach (string primKey in primitives)
+        var visited = new HashSet<OpenApiSchema>(ReferenceEqualityComparer.Instance);
+
+        OpenApiSchema? VisitChild(IOpenApiSchema? child)
         {
-            if (comps[primKey] is not OpenApiSchema primitiveSchema)
+            if (child is OpenApiSchemaReference reference && string.IsNullOrEmpty(reference.Reference.ExternalResource) &&
+                reference.Reference.Id is string id && primitives.TryGetValue(id, out OpenApiSchema? replacement))
+            {
+                _logger.LogVerbose("Replaced reference to '{PrimKey}' with inline schema", id);
+                return replacement;
+            }
+
+            Visit(child);
+            return null;
+        }
+
+        void VisitBranches(IList<IOpenApiSchema>? branches)
+        {
+            if (branches == null)
+                return;
+
+            for (int i = 0; i < branches.Count; i++)
+                if (VisitChild(branches[i]) is { } replacement)
+                    branches[i] = replacement;
+        }
+
+        void Visit(IOpenApiSchema? value)
+        {
+            if (value is not OpenApiSchema schema || !visited.Add(schema))
+                return;
+
+            if (schema.Properties is Dictionary<string, IOpenApiSchema> properties)
+            {
+                // Dictionary permits overwriting an existing value during enumeration.
+                foreach ((string key, IOpenApiSchema property) in properties)
+                    if (VisitChild(property) is { } replacement)
+                        properties[key] = replacement;
+            }
+            else if (schema.Properties is { Count: > 0 } other)
+            {
+                foreach (string key in other.Keys.ToArray())
+                    if (VisitChild(other[key]) is { } replacement)
+                        other[key] = replacement;
+            }
+
+            VisitBranches(schema.AllOf);
+            VisitBranches(schema.OneOf);
+            VisitBranches(schema.AnyOf);
+            if (VisitChild(schema.Items) is { } items)
+                schema.Items = items;
+            if (VisitChild(schema.AdditionalProperties) is { } additional && !ReferenceEquals(additional, schema))
+                schema.AdditionalProperties = additional;
+        }
+
+        void VisitContent(IDictionary<string, IOpenApiMediaType>? content)
+        {
+            if (content == null)
+                return;
+
+            foreach (IOpenApiMediaType media in content.Values)
+                if (media is OpenApiMediaType concrete && VisitChild(concrete.Schema) is { } replacement)
+                    concrete.Schema = replacement;
+        }
+
+        foreach (IOpenApiSchema schema in comps.Values)
+            Visit(schema);
+        foreach (OpenApiSchema copy in primitives.Values)
+            Visit(copy);
+
+        if (document.Components.RequestBodies != null)
+            foreach (IOpenApiRequestBody body in document.Components.RequestBodies.Values)
+                if (body is OpenApiRequestBody concrete)
+                    VisitContent(concrete.Content);
+
+        if (document.Components.Responses != null)
+            foreach (IOpenApiResponse response in document.Components.Responses.Values)
+                if (response is OpenApiResponse concrete)
+                    VisitContent(concrete.Content);
+
+        if (document.Components.Headers != null)
+            foreach (IOpenApiHeader header in document.Components.Headers.Values)
+                Visit(header?.Schema);
+
+        if (document.Components.Parameters != null)
+            foreach (IOpenApiParameter parameter in document.Components.Parameters.Values)
+                Visit(parameter?.Schema);
+
+        foreach (IOpenApiPathItem pathItem in document.Paths.Values)
+        {
+            if (pathItem is not OpenApiPathItem path)
                 continue;
 
-            // Build an inline copy of its constraints
-            var inlineSchema = (OpenApiSchema)primitiveSchema.CreateShallowCopy();
+            if (path.Parameters != null)
+                foreach (IOpenApiParameter parameter in path.Parameters)
+                    if (parameter is OpenApiParameter concrete)
+                        Visit(concrete.Schema);
 
-            var visited = new HashSet<IOpenApiSchema>();
+            if (path.Operations == null)
+                continue;
 
-            // Recursively replace schema.$ref → inlineSchema, including nested properties and compositions
-            void ReplaceRef(IOpenApiSchema? schema)
+            foreach (OpenApiOperation operation in path.Operations.Values)
             {
-                if (schema == null || !visited.Add(schema))
-                    return;
+                if (operation.Parameters != null)
+                    foreach (IOpenApiParameter parameter in operation.Parameters)
+                        if (parameter is OpenApiParameter concrete)
+                            Visit(concrete.Schema);
 
-                if (schema is OpenApiSchema os)
-                {
-                    // First, replace direct refs inside dictionaries/lists at this level
-                    ReplaceRefsInDictionary(os.Properties);
-                    ReplaceRefsInCollection(os.AllOf);
-                    ReplaceRefsInCollection(os.OneOf);
-                    ReplaceRefsInCollection(os.AnyOf);
-
-                    // Handle Items
-                    if (os.Items is OpenApiSchemaReference itemsRef && string.IsNullOrEmpty(itemsRef.Reference.ExternalResource) && itemsRef.Reference.Id == primKey)
-                    {
-                        os.Items = inlineSchema;
-                        _logger.LogVerbose("Replaced Items reference to '{PrimKey}' with inline schema (nested)", primKey);
-                    }
-                    else if (os.Items is OpenApiSchema itemsSchema)
-                    {
-                        ReplaceRef(itemsSchema);
-                    }
-
-                    // Handle AdditionalProperties
-                    if (os.AdditionalProperties is OpenApiSchemaReference additionalRef && string.IsNullOrEmpty(additionalRef.Reference.ExternalResource) && additionalRef.Reference.Id == primKey)
-                    {
-                        os.AdditionalProperties = inlineSchema;
-                        _logger.LogVerbose("Replaced AdditionalProperties reference to '{PrimKey}' with inline schema (nested)", primKey);
-                    }
-                    else if (os.AdditionalProperties is OpenApiSchema additionalSchema)
-                    {
-                        ReplaceRef(additionalSchema);
-                    }
-
-                    // Recurse into child schemas that are concrete schemas after replacements
-                    if (os.Properties != null)
-                    {
-                        foreach (string key in os.Properties.Keys.ToList())
-                        {
-                            if (os.Properties[key] is OpenApiSchema concreteProp)
-                                ReplaceRef(concreteProp);
-                        }
-                    }
-
-                    if (os.AllOf != null)
-                        foreach (IOpenApiSchema c in os.AllOf)
-                            if (c is OpenApiSchema concreteC)
-                                ReplaceRef(concreteC);
-                    if (os.OneOf != null)
-                        foreach (IOpenApiSchema c in os.OneOf)
-                            if (c is OpenApiSchema concreteC)
-                                ReplaceRef(concreteC);
-                    if (os.AnyOf != null)
-                        foreach (IOpenApiSchema c in os.AnyOf)
-                            if (c is OpenApiSchema concreteC)
-                                ReplaceRef(concreteC);
-                }
+                VisitContent(operation.RequestBody?.Content);
+                if (operation.Responses != null)
+                    foreach (IOpenApiResponse response in operation.Responses.Values)
+                        if (response is OpenApiResponse concrete)
+                            VisitContent(concrete.Content);
             }
-
-            // Replace references in collections
-            void ReplaceRefsInCollection<T>(IList<T>? collection) where T : IOpenApiSchema
-            {
-                if (collection == null)
-                    return;
-
-                for (int i = 0; i < collection.Count; i++)
-                {
-                    if (collection[i] is OpenApiSchemaReference schemaRef && string.IsNullOrEmpty(schemaRef.Reference.ExternalResource) && schemaRef.Reference.Id == primKey)
-                    {
-                        // Replace the reference with the inline schema
-                        // We need to cast through IOpenApiSchema since T is constrained to it
-                        collection[i] = (T)(IOpenApiSchema)inlineSchema;
-
-                    }
-                    else if (collection[i] is OpenApiSchema concreteSchema)
-                    {
-                        ReplaceRef(concreteSchema);
-                    }
-                }
-            }
-
-            // Replace references in dictionaries
-            void ReplaceRefsInDictionary(IDictionary<string, IOpenApiSchema>? dict)
-            {
-                if (dict == null)
-                    return;
-
-                foreach (string key in dict.Keys.ToList())
-                {
-                    if (dict[key] is OpenApiSchemaReference schemaRef && string.IsNullOrEmpty(schemaRef.Reference.ExternalResource) && schemaRef.Reference.Id == primKey)
-                    {
-                        // Replace the reference with the inline schema
-                        dict[key] = inlineSchema;
-                        _logger.LogVerbose("Replaced reference to '{PrimKey}' with inline schema", primKey);
-                    }
-                    else if (dict[key] is OpenApiSchema concreteSchema)
-                    {
-                        ReplaceRef(concreteSchema);
-                    }
-                }
-            }
-
-            // Handle inlining a parameter $ref → copy its fields, then ReplaceRef(schema)
-            void InlineParameter(IOpenApiParameter? param)
-            {
-                if (param?.Schema != null)
-                    ReplaceRef(param.Schema);
-            }
-
-            // 2. Replace refs in component schemas
-            foreach (IOpenApiSchema cs in comps.Values.ToList())
-            {
-                if (cs is OpenApiSchema concreteCs)
-                {
-                    ReplaceRef(concreteCs);
-                    ReplaceRefsInCollection(concreteCs.AllOf);
-                    ReplaceRefsInCollection(concreteCs.OneOf);
-                    ReplaceRefsInCollection(concreteCs.AnyOf);
-                    ReplaceRefsInDictionary(concreteCs.Properties);
-                    if (concreteCs.Items is OpenApiSchemaReference itemsRef && string.IsNullOrEmpty(itemsRef.Reference.ExternalResource) && itemsRef.Reference.Id == primKey)
-                    {
-                        concreteCs.Items = inlineSchema;
-                        _logger.LogVerbose("Replaced Items reference to '{PrimKey}' with inline schema", primKey);
-                    }
-
-                    if (concreteCs.AdditionalProperties is OpenApiSchemaReference additionalRef && string.IsNullOrEmpty(additionalRef.Reference.ExternalResource) && additionalRef.Reference.Id == primKey)
-                    {
-                        concreteCs.AdditionalProperties = inlineSchema;
-                        _logger.LogVerbose("Replaced AdditionalProperties reference to '{PrimKey}' with inline schema", primKey);
-                    }
-                }
-            }
-
-            // 3. Replace refs in request‐bodies
-            if (document.Components.RequestBodies != null)
-                foreach (OpenApiRequestBody? rb in document.Components.RequestBodies.Values)
-                    if (rb?.Content != null)
-                        foreach (OpenApiMediaType? mt in rb.Content.Values)
-                        {
-                            if (mt?.Schema is OpenApiSchema concreteSchema)
-                            {
-                                ReplaceRef(concreteSchema);
-                            }
-                            else if (mt?.Schema is OpenApiSchemaReference schemaRef && string.IsNullOrEmpty(schemaRef.Reference.ExternalResource) && schemaRef.Reference.Id == primKey)
-                            {
-                                mt.Schema = inlineSchema;
-                                _logger.LogVerbose("Replaced Component RequestBody schema reference to '{PrimKey}' with inline schema", primKey);
-                            }
-                        }
-
-            // 4. Replace refs in responses
-            if (document.Components.Responses != null)
-                foreach (IOpenApiResponse? resp in document.Components.Responses.Values)
-                {
-                    if (resp is OpenApiResponse concreteResp && concreteResp.Content != null)
-                        foreach (OpenApiMediaType? mt in concreteResp.Content.Values)
-                        {
-                            if (mt?.Schema is OpenApiSchema concreteSchema)
-                            {
-                                ReplaceRef(concreteSchema);
-                            }
-                            else if (mt?.Schema is OpenApiSchemaReference schemaRef && string.IsNullOrEmpty(schemaRef.Reference.ExternalResource) && schemaRef.Reference.Id == primKey)
-                            {
-                                mt.Schema = inlineSchema;
-                                _logger.LogVerbose("Replaced Component Response schema reference to '{PrimKey}' with inline schema", primKey);
-                            }
-                        }
-                }
-
-            // 5. Replace refs in headers
-            if (document.Components.Headers != null)
-                foreach (IOpenApiHeader? hdr in document.Components.Headers.Values)
-                    if (hdr?.Schema is OpenApiSchema concreteSchema)
-                        ReplaceRef(concreteSchema);
-
-            // 6. Inline component‐level parameters
-            if (document.Components.Parameters != null)
-                foreach (IOpenApiParameter? compParam in document.Components.Parameters.Values)
-                    InlineParameter(compParam);
-
-            // 7. Inline path‐level and operation‐level parameters
-            foreach (OpenApiPathItem? pathItem in document.Paths.Values)
-            {
-                if (pathItem == null)
-                    continue;
-
-                // path‐level
-                if (pathItem.Parameters != null)
-                    foreach (IOpenApiParameter? p in pathItem.Parameters)
-                        if (p is OpenApiParameter concreteP)
-                            InlineParameter(concreteP);
-
-                // each operation
-                if (pathItem.Operations != null)
-                {
-                    foreach (OpenApiOperation? op in pathItem.Operations.Values)
-                    {
-                        if (op.Parameters != null)
-                            foreach (IOpenApiParameter? p in op.Parameters)
-                                if (p is OpenApiParameter concreteP)
-                                    InlineParameter(concreteP);
-
-                        if (op.RequestBody?.Content != null)
-                            foreach (OpenApiMediaType? mt in op.RequestBody.Content.Values)
-                            {
-                                if (mt?.Schema is OpenApiSchema concreteSchema)
-                                {
-                                    ReplaceRef(concreteSchema);
-                                }
-                                else if (mt?.Schema is OpenApiSchemaReference schemaRef && string.IsNullOrEmpty(schemaRef.Reference.ExternalResource) && schemaRef.Reference.Id == primKey)
-                                {
-                                    mt.Schema = inlineSchema;
-                                    _logger.LogVerbose("Replaced RequestBody schema reference to '{PrimKey}' with inline schema", primKey);
-                                }
-                            }
-
-                        if (op.Responses != null)
-                        {
-                            foreach (IOpenApiResponse? resp in op.Responses.Values)
-                                if (resp is OpenApiResponse concreteResp && concreteResp.Content != null)
-                                    foreach (OpenApiMediaType? mt in concreteResp.Content.Values)
-                                    {
-                                        if (mt?.Schema is OpenApiSchema concreteSchema)
-                                        {
-                                            ReplaceRef(concreteSchema);
-                                        }
-                                        else if (mt?.Schema is OpenApiSchemaReference schemaRef && string.IsNullOrEmpty(schemaRef.Reference.ExternalResource) && schemaRef.Reference.Id == primKey)
-                                        {
-                                            mt.Schema = inlineSchema;
-                                            _logger.LogVerbose("Replaced Response schema reference to '{PrimKey}' with inline schema", primKey);
-                                        }
-                                    }
-                        }
-                    }
-                }
-            }
-
-            // Keep the definition for references outside the schema locations inlined above,
-            // including parameter content, response headers, callbacks, and other documents.
         }
     }
 
@@ -337,12 +200,10 @@ public sealed partial class OpenApiFixer
         var objectLikeSchemaCache = new Dictionary<IOpenApiSchema, bool>(ReferenceEqualityComparer<IOpenApiSchema>.Instance);
 
         // Helper to determine if a schema (or any of its referenced/composed branches) is object-like.
-        bool IsObjectLike(IOpenApiSchema s)
-        {
-            return IsObjectLikeCore(s, [], []);
-        }
+        var activeSchemas = new HashSet<IOpenApiSchema>();
+        var activeRefs = new HashSet<string>();
 
-        bool IsObjectLikeCore(IOpenApiSchema s, HashSet<IOpenApiSchema> activeSchemas, HashSet<string> activeRefs)
+        bool IsObjectLike(IOpenApiSchema s)
         {
             if (s is OpenApiSchemaReference sr)
             {
@@ -356,7 +217,7 @@ public sealed partial class OpenApiFixer
 
                 try
                 {
-                    return IsObjectLikeCore(resolved, activeSchemas, activeRefs);
+                    return IsObjectLike(resolved);
                 }
                 finally
                 {
@@ -378,9 +239,9 @@ public sealed partial class OpenApiFixer
                 bool result;
                 try
                 {
-                    result = (os.AllOf != null && os.AllOf.Any(branch => IsObjectLikeCore(branch, activeSchemas, activeRefs))) ||
-                             (os.AnyOf != null && os.AnyOf.Any(branch => IsObjectLikeCore(branch, activeSchemas, activeRefs))) ||
-                             (os.OneOf != null && os.OneOf.Any(branch => IsObjectLikeCore(branch, activeSchemas, activeRefs)));
+                    result = (os.AllOf != null && os.AllOf.Any(IsObjectLike)) ||
+                             (os.AnyOf != null && os.AnyOf.Any(IsObjectLike)) ||
+                             (os.OneOf != null && os.OneOf.Any(IsObjectLike));
                 }
                 finally
                 {
@@ -395,16 +256,6 @@ public sealed partial class OpenApiFixer
             return false;
         }
 
-        foreach (KeyValuePair<string, IOpenApiSchema> kv in comps)
-        {
-            if (kv.Value != null && string.IsNullOrWhiteSpace(kv.Value.Title))
-            {
-                // In v2.3, Title is read-only, so we can't modify it directly
-                // We'll handle this in a different way if needed
-
-            }
-        }
-
         var visited = new HashSet<OpenApiSchema>();
         foreach (IOpenApiSchema schema in comps.Values)
         {
@@ -412,7 +263,7 @@ public sealed partial class OpenApiFixer
                 _schemaFixer.RemoveEmptyCompositionObjects(concreteSchema, visited);
         }
 
-        foreach (KeyValuePair<string, IOpenApiSchema> kv in comps.ToList())
+        foreach (KeyValuePair<string, IOpenApiSchema> kv in comps)
         {
             cancellationToken.ThrowIfCancellationRequested();
             IOpenApiSchema? schema = kv.Value;
@@ -426,13 +277,8 @@ public sealed partial class OpenApiFixer
                 if (string.Equals(concreteSchema.Format, "uuid4", StringComparison.OrdinalIgnoreCase))
                     concreteSchema.Format = "uuid";
 
-                bool hasComposition = (concreteSchema.OneOf?.Any() == true) || (concreteSchema.AnyOf?.Any() == true) || (concreteSchema.AllOf?.Any() == true);
-                if (concreteSchema.Type == null && hasComposition)
-                {
-                    // Only force object when at least one branch is object-like
-                    if (concreteSchema.AllOf?.Any(IsObjectLike) == true)
-                        concreteSchema.Type = JsonSchemaType.Object;
-                }
+                if (concreteSchema.Type == null && concreteSchema.AllOf?.Any(IsObjectLike) == true)
+                    concreteSchema.Type = JsonSchemaType.Object;
             }
 
             // Preserve source union semantics. Do not invent a discriminator or require a synthetic wire property.

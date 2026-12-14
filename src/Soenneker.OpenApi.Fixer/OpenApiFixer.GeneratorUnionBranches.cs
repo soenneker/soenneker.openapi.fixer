@@ -11,20 +11,26 @@ public sealed partial class OpenApiFixer
     private static string PreserveGeneratorUnionBranches(string json)
     {
         JsonNode root = JsonNode.Parse(json)!;
-        if (root["components"]?["schemas"] is not JsonObject schemas) return json;
+        return PreserveGeneratorUnionBranchesCore(root) ? root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) : json;
+    }
+
+    private static bool PreserveGeneratorUnionBranchesCore(JsonNode root)
+    {
+        HashSet<string>? knownNames = null;
+        if (root["components"]?["schemas"] is not JsonObject schemas) return false;
         static bool ReferenceWithAnnotations(JsonObject schema) => schema.ContainsKey("$ref") && schema.All(p =>
             p.Key is "$ref" or "title" or "description" or "$comment" or "example" or "examples" or "deprecated" or
                 "readOnly" or "writeOnly" or "externalDocs" || p.Key.StartsWith("x-", StringComparison.Ordinal));
         bool changed = OpenApiJsonSchemaWalker.Visit(root, (schema, name) =>
         {
             bool updated = false;
-            foreach (string keyword in new[] { "anyOf", "oneOf" })
+            foreach (string keyword in AnyOfFirst)
             {
                 if (schema[keyword] is not JsonArray branches) continue;
                 for (int index = 0; index < branches.Count; index++)
                 {
                     if (branches[index] is not JsonObject branch) continue;
-                    if (branch["type"]?.ToJsonString() == "\"array\"" && branch["items"] is JsonObject itemReference &&
+                    if (branch["type"]?.StringOrNull() == "array" && branch["items"] is JsonObject itemReference &&
                         ReferenceWithAnnotations(itemReference) && itemReference["$ref"] is JsonValue itemId &&
                         itemId.TryGetValue(out string? itemPath) && itemPath.StartsWith("#/components/schemas/", StringComparison.Ordinal) &&
                         schemas[itemPath[21..].Replace("~1", "/").Replace("~0", "~")] is JsonObject itemSchema &&
@@ -53,7 +59,7 @@ public sealed partial class OpenApiFixer
                              branch["properties"] == null)
                     {
                         // A referenced map remains a meaningful union branch to Kiota; an inline map is silently ignored.
-                        string key = OpenApiNameNormalizer.ReserveComponentName(schemas.Select(p => p.Key), $"{name ?? "Union"} {keyword} {index + 1}", "Map");
+                        string key = ReserveJsonSchemaName(schemas, ref knownNames, $"{name ?? "Union"} {keyword} {index + 1}", "Map");
                         schemas[key] = branch.DeepClone();
                         branches[index] = new JsonObject { ["$ref"] = $"#/components/schemas/{key}" };
                         updated = true;
@@ -95,7 +101,7 @@ public sealed partial class OpenApiFixer
                     }
                     return node as JsonObject;
                 }
-                foreach (string keyword in new[] { "oneOf", "anyOf" })
+                foreach (string keyword in OneOfFirst)
                 {
                     if (schema[keyword] is not JsonArray { Count: > 1 } alternatives) continue;
                     JsonArray originalAlternatives = alternatives;
@@ -138,7 +144,7 @@ public sealed partial class OpenApiFixer
                             string? reference = alternatives[index]?["$ref"]?.GetValue<string>();
                             if (reference == null)
                             {
-                                string key = OpenApiNameNormalizer.ReserveComponentName(schemas.Select(p => p.Key), $"{name ?? "Union"} {labels[index][0]}", "Variant");
+                                string key = ReserveJsonSchemaName(schemas, ref knownNames, $"{name ?? "Union"} {labels[index][0]}", "Variant");
                                 schemas[key] = targets[index]!.DeepClone();
                                 reference = "#/components/schemas/" + key;
                                 alternatives[index] = new JsonObject { ["$ref"] = reference };
@@ -160,6 +166,6 @@ public sealed partial class OpenApiFixer
             }
             return updated;
         });
-        return changed ? root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) : json;
+        return changed;
     }
 }

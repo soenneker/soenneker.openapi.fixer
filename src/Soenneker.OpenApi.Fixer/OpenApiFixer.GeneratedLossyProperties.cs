@@ -12,7 +12,7 @@ public sealed partial class OpenApiFixer
     {
         Match declaration = Regex.Match(source, @"public partial class (?<name>\w+)[^{]+\{");
         if (schemas == null || !declaration.Success || declaration.Value.Contains("IComposedTypeWrapper", StringComparison.Ordinal) || schemas[declaration.Groups["name"].Value] is not JsonObject schema) return source;
-        if ((schema["nullable"]?.ToJsonString() == "true" || schema["type"] is JsonArray types && types.Any(t => t?.ToJsonString() == "\"null\"")) &&
+        if ((schema["nullable"]?.BooleanOrNull() == true || schema["type"] is JsonArray types && types.Any(t => t?.StringOrNull() == "null")) &&
             !source.Contains("// Preserve a nullable root response.", StringComparison.Ordinal))
         {
             const string node = "global::Microsoft.Kiota.Abstractions.Serialization.";
@@ -46,11 +46,11 @@ public sealed partial class OpenApiFixer
             Match assignment = Regex.Match(source, "\\{ \"" + Regex.Escape(wire) + "\", n => \\{ (?<property>\\w+) = n\\.(?<getter>Get\\w+)(?:<(?<type>[^>]+)>)?\\(");
             if (!assignment.Success) continue;
             string property = assignment.Groups["property"].Value;
-            bool stringUnion = definitions.Count > 1 && definitions.All(d => d["type"]?.ToJsonString() == "\"string\"") &&
+            bool stringUnion = definitions.Count > 1 && definitions.All(d => d["type"]?.StringOrNull() == "string") &&
                 definitions.Select(d => d["enum"]?.ToJsonString()).Distinct(StringComparer.Ordinal).Count() > 1 && assignment.Groups["getter"].Value is "GetEnumValue" or "GetStringValue";
             bool ambiguousEnum = assignment.Groups["getter"].Value is "GetEnumValue" or "GetStringValue" && definitions.Any(d => d["enum"] is JsonArray values &&
                 values.OfType<JsonValue>().Where(v => v.TryGetValue<string>(out _)).Select(v => v.GetValue<string>()).GroupBy(v => new string(v.Where(char.IsLetterOrDigit).Select(char.ToLowerInvariant).ToArray())).Any(g => g.Distinct(StringComparer.Ordinal).Count() > 1));
-            bool time = definitions.Count == 1 && definitions[0]["format"]?.ToJsonString() == "\"time\"" && assignment.Groups["getter"].Value is "GetTimeValue" or "GetStringValue";
+            bool time = definitions.Count == 1 && definitions[0]["format"]?.StringOrNull() == "time" && assignment.Groups["getter"].Value is "GetTimeValue" or "GetStringValue";
             stringUnion |= ambiguousEnum || time;
             JsonObject? items = definitions.Count == 1 ? Resolve(definitions[0]["items"]) : null;
             JsonArray? choices = (items?["anyOf"] ?? items?["oneOf"]) as JsonArray;
@@ -60,7 +60,7 @@ public sealed partial class OpenApiFixer
             JsonArray? valueChoices = definitions.Count == 1 ? (definitions[0]["oneOf"] ?? definitions[0]["anyOf"]) as JsonArray : null;
             bool nestedUnion = valueChoices is { Count: > 1 } && valueChoices.Select(c => Resolve(c)?["type"]?.ToJsonString()).Distinct(StringComparer.Ordinal).Count() > 1 &&
                 assignment.Groups["getter"].Value == "GetObjectValue" && assignment.Groups["type"].Value.Contains("." + declaration.Groups["name"].Value + ".", StringComparison.Ordinal);
-            bool untypedValue = definitions.Count == 1 && definitions[0]["x-client-untyped-value"]?.ToJsonString() == "true";
+            bool untypedValue = definitions.Count == 1 && definitions[0]["x-client-untyped-value"]?.BooleanOrNull() == true;
             nestedUnion |= untypedValue;
             if (!stringUnion && !mixedArray && !nestedUnion) continue;
             if (time)

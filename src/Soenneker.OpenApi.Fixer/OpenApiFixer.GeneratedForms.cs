@@ -45,7 +45,7 @@ public sealed partial class OpenApiFixer
                 if (rules.Any(r => r.Value is not JsonObject rule || rule["contentType"] != null || rule["headers"] != null ||
                     rule["style"] != null && rule["style"]!.ToString() is not ("form" or "deepObject" or "spaceDelimited" or "pipeDelimited"))) continue;
                 string signature = FormRouteSignature(route);
-                if (ResolveFormNode(document, media["schema"])?["type"]?.ToJsonString() == "\"string\"")
+                if (ResolveFormNode(document, media["schema"])?["type"]?.StringOrNull() == "string")
                     scalarForms.Add(signature + "|" + method.ToUpperInvariant());
                 if (!operations.TryGetValue(signature, out Dictionary<string, (string Rules, bool Projected)>? methods)) operations[signature] = methods = new(StringComparer.Ordinal);
                 methods[method.ToUpperInvariant()] = (rules.ToJsonString(), projected);

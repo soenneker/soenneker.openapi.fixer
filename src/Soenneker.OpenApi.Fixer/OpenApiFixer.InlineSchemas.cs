@@ -11,7 +11,7 @@ namespace Soenneker.OpenApi.Fixer;
 
 public sealed partial class OpenApiFixer
 {
-    private string AddComponentSchema(OpenApiDocument doc, string compName, OpenApiSchema schema)
+    private string AddComponentSchema(OpenApiDocument doc, string compName, OpenApiSchema schema, HashSet<string>? knownNames = null)
     {
         if (string.IsNullOrWhiteSpace(compName))
         {
@@ -22,7 +22,7 @@ public sealed partial class OpenApiFixer
         doc.Components ??= new OpenApiComponents();
         doc.Components.Schemas ??= new Dictionary<string, IOpenApiSchema>();
 
-        string validatedName = OpenApiNameNormalizer.ReserveComponentName(doc.Components.Schemas.Keys, compName, "Schema");
+        string validatedName = OpenApiNameNormalizer.ReserveComponentName(knownNames ?? doc.Components.Schemas.Keys, compName, "Schema");
 
         if (SchemaReferencesComponent(schema, validatedName))
         {
@@ -32,6 +32,7 @@ public sealed partial class OpenApiFixer
         }
 
         doc.Components.Schemas[validatedName] = schema;
+        knownNames?.Add(validatedName);
 
         return validatedName;
     }
@@ -143,6 +144,7 @@ public sealed partial class OpenApiFixer
 
     private void ExtractInlineSchemasCore(OpenApiDocument document, CancellationToken cancellationToken, bool preserveSimpleEnvelopes)
     {
+        HashSet<string>? knownNames = null;
         static bool IsSimpleEnvelope(OpenApiSchema s) =>
             s.Properties?.Count == 1 && s.Properties.TryGetValue("data", out IOpenApiSchema? p) && p is OpenApiSchemaReference &&
             (s.Required == null || s.Required.Count <= 1);
@@ -219,12 +221,13 @@ public sealed partial class OpenApiFixer
                                 safeMedia = OpenApiNameNormalizer.NormalizeMediaTypeName(mediaType);
 
                             string baseName = string.IsNullOrWhiteSpace(safeMedia) ? $"{safeOpId} Request" : $"{safeOpId} {safeMedia} Request";
-                            string compName = ReserveUniqueSchemaName(comps, baseName, "RequestBody");
+                            knownNames ??= new HashSet<string>(comps.Keys, StringComparer.OrdinalIgnoreCase);
+                            string compName = OpenApiNameNormalizer.ReserveComponentName(knownNames, baseName, "RequestBody");
 
                             string finalComponentName = compName;
 
                             if (schemaReq is OpenApiSchema concreteSchemaReq2)
-                                finalComponentName = AddComponentSchema(document, compName, concreteSchemaReq2);
+                                finalComponentName = AddComponentSchema(document, compName, concreteSchemaReq2, knownNames);
 
                             media.Schema = new OpenApiSchemaReference(finalComponentName);
                         }
@@ -242,7 +245,7 @@ public sealed partial class OpenApiFixer
                             if (response.Content == null)
                                 continue;
 
-                            foreach ((string mediaType, IOpenApiMediaType mediaInterface) in response.Content!.ToList())
+                            foreach ((string mediaType, IOpenApiMediaType mediaInterface) in response.Content!)
                             {
                                 if (mediaInterface is not OpenApiMediaType media)
                                     continue;
@@ -260,11 +263,12 @@ public sealed partial class OpenApiFixer
 
                                 string safeMedia = OpenApiNameNormalizer.NormalizeMediaTypeName(mediaType);
                                 string baseName = DetermineInlineResponseComponentBaseName(concreteSchemaResp2, repeatedTitles, safeOpId, statusCode, safeMedia);
-                                string compName = ReserveUniqueSchemaName(comps, baseName, "Schema");
+                                knownNames ??= new HashSet<string>(comps.Keys, StringComparer.OrdinalIgnoreCase);
+                                string compName = OpenApiNameNormalizer.ReserveComponentName(knownNames, baseName, "Schema");
 
                                 string finalComponentName = compName;
 
-                                finalComponentName = AddComponentSchema(document, compName, concreteSchemaResp2);
+                                finalComponentName = AddComponentSchema(document, compName, concreteSchemaResp2, knownNames);
 
                                 media.Schema = new OpenApiSchemaReference(finalComponentName);
                             }
@@ -277,6 +281,7 @@ public sealed partial class OpenApiFixer
 
     private void ExtractInlineComponentContentSchemas(OpenApiDocument document)
     {
+        HashSet<string>? knownNames = null;
         IDictionary<string, IOpenApiSchema>? comps = document.Components?.Schemas;
         if (comps == null)
             return;
@@ -296,8 +301,9 @@ public sealed partial class OpenApiFixer
 
                 string mediaName = OpenApiNameNormalizer.NormalizeMediaTypeName(mediaType);
                 string schemaBaseName = mediaName.Equals("Json", StringComparison.Ordinal) ? baseName : $"{baseName} {mediaName}";
-                string reservedName = ReserveUniqueSchemaName(comps, schemaBaseName, "Content");
-                string finalComponentName = AddComponentSchema(document, reservedName, concreteSchema);
+                knownNames ??= new HashSet<string>(comps.Keys, StringComparer.OrdinalIgnoreCase);
+                string reservedName = OpenApiNameNormalizer.ReserveComponentName(knownNames, schemaBaseName, "Content");
+                string finalComponentName = AddComponentSchema(document, reservedName, concreteSchema, knownNames);
 
                 if (string.IsNullOrWhiteSpace(finalComponentName))
                     continue;
@@ -329,6 +335,7 @@ public sealed partial class OpenApiFixer
 
     private void ExtractInlineObjectPropertySchemas(OpenApiDocument document)
     {
+        HashSet<string>? knownNames = null;
         if (document.Components?.Schemas == null)
             return;
 
@@ -381,8 +388,9 @@ public sealed partial class OpenApiFixer
             if (!HasSchemaType(concreteSchema, JsonSchemaType.Object) && HasOwnObjectMembers(concreteSchema))
                 concreteSchema.Type = JsonSchemaType.Object;
 
-            string reservedName = ReserveUniqueSchemaName(document.Components.Schemas, baseName, "Property");
-            string finalComponentName = AddComponentSchema(document, reservedName, concreteSchema);
+            knownNames ??= new HashSet<string>(document.Components.Schemas.Keys, StringComparer.OrdinalIgnoreCase);
+            string reservedName = OpenApiNameNormalizer.ReserveComponentName(knownNames, baseName, "Property");
+            string finalComponentName = AddComponentSchema(document, reservedName, concreteSchema, knownNames);
 
             if (string.IsNullOrWhiteSpace(finalComponentName))
                 return false;
@@ -454,6 +462,7 @@ public sealed partial class OpenApiFixer
 
     private void ExtractInlineComposedSchemas(OpenApiDocument document)
     {
+        HashSet<string>? knownNames = null;
         IDictionary<string, IOpenApiSchema>? comps = document.Components?.Schemas;
         if (comps == null)
             return;
@@ -485,8 +494,9 @@ public sealed partial class OpenApiFixer
 
             if (!promotedSchemas.TryGetValue(concreteSchema, out string? componentName))
             {
-                string reservedName = ReserveUniqueSchemaName(comps, baseName, "Composed");
-                componentName = AddComponentSchema(document, reservedName, concreteSchema);
+                knownNames ??= new HashSet<string>(comps.Keys, StringComparer.OrdinalIgnoreCase);
+                string reservedName = OpenApiNameNormalizer.ReserveComponentName(knownNames, baseName, "Composed");
+                componentName = AddComponentSchema(document, reservedName, concreteSchema, knownNames);
 
                 if (string.IsNullOrWhiteSpace(componentName))
                     return false;
@@ -755,6 +765,7 @@ public sealed partial class OpenApiFixer
 
     private void ExtractInlineEnumSchemas(OpenApiDocument document)
     {
+        HashSet<string>? knownNames = null;
         IDictionary<string, IOpenApiSchema>? comps = document.Components?.Schemas;
         if (comps == null)
             return;
@@ -792,8 +803,9 @@ public sealed partial class OpenApiFixer
                     }
                 }
 
-                string reservedName = ReserveUniqueSchemaName(comps, semanticBaseName, "Enum");
-                componentName = AddComponentSchema(document, reservedName, concreteSchema);
+                knownNames ??= new HashSet<string>(comps.Keys, StringComparer.OrdinalIgnoreCase);
+                string reservedName = OpenApiNameNormalizer.ReserveComponentName(knownNames, semanticBaseName, "Enum");
+                componentName = AddComponentSchema(document, reservedName, concreteSchema, knownNames);
 
                 if (string.IsNullOrWhiteSpace(componentName))
                     return false;
@@ -815,6 +827,10 @@ public sealed partial class OpenApiFixer
             {
                 foreach ((string propertyName, IOpenApiSchema propertySchema) in concreteSchema.Properties.ToList())
                 {
+                    if (propertySchema is OpenApiSchema { Enum: not { Count: > 0 }, Properties: null, Items: null,
+                            AdditionalProperties: null, AllOf: null, AnyOf: null, OneOf: null } or OpenApiSchemaReference)
+                        continue;
+
                     string propertyContext = $"{contextName} {propertyName}";
 
                     if (TryPromote(propertySchema, propertyContext, propertyName, out IOpenApiSchema replacement))
@@ -844,9 +860,12 @@ public sealed partial class OpenApiFixer
                     VisitSchema(concreteSchema.AdditionalProperties, additionalPropertiesContext);
             }
 
-            PromoteCompositionBranches(concreteSchema.AllOf, $"{contextName} AllOf");
-            PromoteCompositionBranches(concreteSchema.AnyOf, $"{contextName} AnyOf");
-            PromoteCompositionBranches(concreteSchema.OneOf, $"{contextName} OneOf");
+            if (concreteSchema.AllOf is { Count: > 0 })
+                PromoteCompositionBranches(concreteSchema.AllOf, $"{contextName} AllOf");
+            if (concreteSchema.AnyOf is { Count: > 0 })
+                PromoteCompositionBranches(concreteSchema.AnyOf, $"{contextName} AnyOf");
+            if (concreteSchema.OneOf is { Count: > 0 })
+                PromoteCompositionBranches(concreteSchema.OneOf, $"{contextName} OneOf");
         }
 
         void PromoteCompositionBranches(IList<IOpenApiSchema>? branches, string contextName)

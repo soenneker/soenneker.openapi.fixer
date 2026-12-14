@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Text.Json.Nodes;
 
 namespace Soenneker.OpenApi.Fixer;
@@ -126,9 +125,13 @@ internal static class OpenApiJsonSchemaWalker
         {
             if (node is not JsonObject map)
                 return;
-            foreach ((string key, JsonNode? value) in map.Reverse().ToList())
+            // Add may replace a boolean schema at the same index. It never changes map membership.
+            for (int i = map.Count - 1; i >= 0; i--)
+            {
+                (string key, JsonNode? value) = map.GetAt(i);
                 if (!skipExtensions || !key.StartsWith("x-", StringComparison.Ordinal))
                     Add(value, kind, key);
+            }
         }
 
         void AddArray(JsonNode? node, string kind, string? name = null)
@@ -141,8 +144,9 @@ internal static class OpenApiJsonSchemaWalker
 
         void AddSchemaChildren(JsonObject schema, string? name)
         {
-            foreach ((string key, JsonNode? child) in schema.ToList())
+            for (int i = 0; i < schema.Count; i++)
             {
+                (string key, JsonNode? child) = schema.GetAt(i);
                 switch (key)
                 {
                     case "properties":

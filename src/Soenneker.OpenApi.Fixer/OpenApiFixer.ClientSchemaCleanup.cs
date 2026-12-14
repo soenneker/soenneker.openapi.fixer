@@ -11,6 +11,11 @@ public sealed partial class OpenApiFixer
     private static string NormalizeClientSchemaCleanup(string json, OpenApiFixerOptions options)
     {
         JsonNode root = JsonNode.Parse(json)!;
+        return NormalizeClientSchemaCleanupCore(root, options) ? root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) : json;
+    }
+
+    private static bool NormalizeClientSchemaCleanupCore(JsonNode root, OpenApiFixerOptions options)
+    {
         bool changed = false;
         if (options.SelectPrimaryServer && (root["servers"] is null or JsonArray { Count: 0 }) && root["paths"] is JsonObject paths)
         {
@@ -44,7 +49,7 @@ public sealed partial class OpenApiFixer
         }
         if (!options.ArchiveUnusedSchemas || root["components"]?["schemas"] is not JsonObject schemas ||
             root["paths"] is not JsonObject { Count: > 0 } && root["webhooks"] is not JsonObject { Count: > 0 })
-            return changed ? root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) : json;
+            return changed;
 
         var used = new HashSet<string>(StringComparer.Ordinal);
         var pending = new Queue<JsonNode>();
@@ -82,7 +87,7 @@ public sealed partial class OpenApiFixer
         }
         Visit(root);
         while (pending.TryDequeue(out JsonNode? schema)) Visit(schema);
-        if (hasAnchorReference) return changed ? root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) : json;
+        if (hasAnchorReference) return changed;
         JsonObject? archive = root["x-client-unused-schemas"] as JsonObject;
         foreach ((string name, JsonNode? schema) in schemas.ToArray())
         {
@@ -92,6 +97,6 @@ public sealed partial class OpenApiFixer
             schemas.Remove(name);
             changed = true;
         }
-        return changed ? root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) : json;
+        return changed;
     }
 }

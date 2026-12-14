@@ -10,10 +10,15 @@ public sealed partial class OpenApiFixer
     private static string NormalizeIntegerRanges(string json)
     {
         JsonNode root = JsonNode.Parse(json)!;
+        return NormalizeIntegerRangesCore(root) ? root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) : json;
+    }
+
+    private static bool NormalizeIntegerRangesCore(JsonNode root)
+    {
         bool changed = OpenApiJsonSchemaWalker.Visit(root, (schema, _) =>
         {
-            bool integer = schema["type"]?.ToJsonString() == "\"integer\"" || schema["type"] is JsonArray types &&
-                types.Any(t => t?.ToJsonString() == "\"integer\"") && types.All(t => t?.ToJsonString() is "\"integer\"" or "\"null\"");
+            bool integer = schema["type"]?.StringOrNull() == "integer" || schema["type"] is JsonArray types &&
+                types.Any(t => t?.StringOrNull() == "integer") && types.All(t => t?.ToJsonString() is "\"integer\"" or "\"null\"");
             if (!integer || schema["format"]?.ToString() is not (null or "int32" or "int64")) return false;
             decimal[] evidence = new[] { "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "default", "example" }
                 .Select(key => schema[key]).Concat(schema["enum"] is JsonArray values ? values : [])
@@ -48,13 +53,13 @@ public sealed partial class OpenApiFixer
             if (schema["type"] is JsonArray nullableTypes)
                 for (int index = 0; index < nullableTypes.Count; index++)
                 {
-                    if (nullableTypes[index]?.ToJsonString() == "\"integer\"") nullableTypes[index] = "number";
+                    if (nullableTypes[index]?.StringOrNull() == "integer") nullableTypes[index] = "number";
                 }
             else schema["type"] = "number";
             schema["format"] = "decimal";
             schema["multipleOf"] = multiple;
             return true;
         });
-        return changed ? root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) : json;
+        return changed;
     }
 }

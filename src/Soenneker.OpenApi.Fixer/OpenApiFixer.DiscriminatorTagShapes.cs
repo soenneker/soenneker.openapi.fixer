@@ -11,7 +11,12 @@ public sealed partial class OpenApiFixer
     private static string NormalizeMalformedDiscriminatorTags(string json)
     {
         JsonNode root = JsonNode.Parse(json)!;
-        if (root["components"]?["schemas"] is not JsonObject schemas) return json;
+        return NormalizeMalformedDiscriminatorTagsCore(root) ? root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) : json;
+    }
+
+    private static bool NormalizeMalformedDiscriminatorTagsCore(JsonNode root)
+    {
+        if (root["components"]?["schemas"] is not JsonObject schemas) return false;
         JsonObject? Resolve(JsonNode? node)
         {
             var seen = new HashSet<string>(StringComparer.Ordinal);
@@ -30,9 +35,9 @@ public sealed partial class OpenApiFixer
                 discriminator["propertyName"] is not JsonValue property || discriminator["mapping"] is not JsonObject { Count: > 0 } mapping)
                 continue;
             string wire = property.GetValue<string>();
-            if (schema["properties"]?[wire] is not JsonObject field || field["type"]?.ToJsonString() != "\"array\"" ||
+            if (schema["properties"]?[wire] is not JsonObject field || field["type"]?.StringOrNull() != "array" ||
                 !field.All(p => p.Key is "type" or "items" or "description" or "title" || p.Key.StartsWith("x-", StringComparison.Ordinal)) ||
-                Resolve(field["items"]) is not JsonObject item || item["type"]?.ToJsonString() != "\"string\"" || item["enum"] is not JsonArray values)
+                Resolve(field["items"]) is not JsonObject item || item["type"]?.StringOrNull() != "string" || item["enum"] is not JsonArray values)
                 continue;
             var labels = values.OfType<JsonValue>().Where(v => v.TryGetValue<string>(out _)).Select(v => v.GetValue<string>()).ToHashSet(StringComparer.Ordinal);
             if (labels.Count != values.Count || !labels.SetEquals(mapping.Select(p => p.Key))) continue;
@@ -41,7 +46,7 @@ public sealed partial class OpenApiFixer
                 JsonObject? derived = Resolve(new JsonObject { ["$ref"] = pair.Value?.DeepClone() });
                 JsonObject? tag = Resolve(derived?["properties"]?[wire]);
                 return derived?["allOf"] is JsonArray parents && parents.Any(p => p?["$ref"]?.GetValue<string>() == "#/components/schemas/" + name) &&
-                    tag?["type"]?.ToJsonString() == "\"string\"" && tag["enum"] is JsonArray { Count: 1 } allowed &&
+                    tag?["type"]?.StringOrNull() == "string" && tag["enum"] is JsonArray { Count: 1 } allowed &&
                     allowed[0]?.ToJsonString() == JsonValue.Create(pair.Key)!.ToJsonString() &&
                     derived["example"] is JsonObject example && example[wire]?.ToJsonString() == allowed[0]?.ToJsonString();
             });
@@ -54,6 +59,6 @@ public sealed partial class OpenApiFixer
             schema["properties"]![wire] = replacement;
             changed = true;
         }
-        return changed ? root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) : json;
+        return changed;
     }
 }

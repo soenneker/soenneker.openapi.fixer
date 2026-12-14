@@ -9,6 +9,11 @@ public sealed partial class OpenApiFixer
     private static string NormalizeNullableEnumValues(string json)
     {
         JsonNode root = JsonNode.Parse(json)!;
+        return NormalizeNullableEnumValuesCore(root) ? root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) : json;
+    }
+
+    private static bool NormalizeNullableEnumValuesCore(JsonNode root)
+    {
         bool version30 = root["openapi"]?.GetValue<string>().StartsWith("3.0", System.StringComparison.Ordinal) == true;
         string? nullSchemaName = null;
         bool changed = OpenApiJsonSchemaWalker.Visit(root, (schema, _) =>
@@ -16,7 +21,7 @@ public sealed partial class OpenApiFixer
             // Null is not a permitted enum value when the declared type excludes it.
             // Removing that impossible alternative preserves the schema's accepted values.
             if (schema["enum"] is JsonArray nonNullableValues && nonNullableValues.Any(v => v == null) &&
-                nonNullableValues.Any(v => v != null) && schema["nullable"]?.ToJsonString() != "true" &&
+                nonNullableValues.Any(v => v != null) && schema["nullable"]?.BooleanOrNull() != true &&
                 (schema["type"]?.ToJsonString() is "\"string\"" or "\"integer\"" or "\"number\"" or "\"boolean\"" ||
                  schema["type"] is JsonArray { Count: > 0 } nonNullableTypes && nonNullableTypes.All(t => t != null && t.ToJsonString() != "\"null\"")))
             {
@@ -25,8 +30,8 @@ public sealed partial class OpenApiFixer
                 return true;
             }
             if (schema["enum"] is JsonArray { Count: > 0 } onlyNull && onlyNull.All(v => v == null) &&
-                (schema["type"] == null || schema["type"]?.ToJsonString() == "\"null\"" || schema["nullable"]?.ToJsonString() == "true" ||
-                 schema["type"] is JsonArray nullTypes && nullTypes.Any(t => t?.ToJsonString() == "\"null\"")))
+                (schema["type"] == null || schema["type"]?.StringOrNull() == "null" || schema["nullable"]?.BooleanOrNull() == true ||
+                 schema["type"] is JsonArray nullTypes && nullTypes.Any(t => t?.StringOrNull() == "null")))
             {
                 schema["x-client-original-enum"] ??= onlyNull.DeepClone();
                 schema["x-client-untyped-value"] = true;
@@ -51,11 +56,11 @@ public sealed partial class OpenApiFixer
                 return true;
             }
             if (schema["enum"] is not JsonArray values || !values.Any(v => v == null) || !values.Any(v => v != null) ||
-                !(schema["nullable"]?.ToJsonString() == "true" || schema["type"] is JsonArray nullableTypes && nullableTypes.Any(t => t?.ToJsonString() == "\"null\"")) ||
+                !(schema["nullable"]?.BooleanOrNull() == true || schema["type"] is JsonArray nullableTypes && nullableTypes.Any(t => t?.StringOrNull() == "null")) ||
                 schema["oneOf"] != null || schema["anyOf"] != null || schema["allOf"] != null) return false;
             JsonObject nonNull = schema.DeepClone().AsObject();
             JsonNode?[] nonNullTypes = schema["type"] is JsonArray types
-                ? types.Where(t => t?.ToJsonString() != "\"null\"").Select(t => t?.DeepClone()).ToArray()
+                ? types.Where(t => t?.StringOrNull() != "null").Select(t => t?.DeepClone()).ToArray()
                 : [schema["type"]?.DeepClone()];
             if (nonNullTypes.Length != 1 || nonNullTypes[0]?.ToJsonString() is not ("\"string\"" or "\"integer\"" or "\"number\"" or "\"boolean\"")) return false;
             nonNull["type"] = nonNullTypes[0];
@@ -92,6 +97,6 @@ public sealed partial class OpenApiFixer
                 ["x-client-untyped-value"] = true
             };
         }
-        return changed ? root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) : json;
+        return changed;
     }
 }

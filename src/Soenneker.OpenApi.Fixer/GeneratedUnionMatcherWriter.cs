@@ -131,7 +131,7 @@ internal sealed class GeneratedUnionMatcherWriter
                 if (expression == "(bool?)null") code.Append("result = null;\n");
                 else code.Append("{ result &= (").Append(expression).Append("); if (result == false) return false; }\n");
             }
-            if (current["nullable"]?.ToJsonString() == "true") code.Append("if (node == null || node is ").Append(ns).Append("UntypedNull) return true;\n");
+            if (current["nullable"]?.BooleanOrNull() == true) code.Append("if (node == null || node is ").Append(ns).Append("UntypedNull) return true;\n");
             foreach ((string keyword, _) in current)
                 if (keyword is not ("type" or "nullable" or "required" or "properties" or "enum" or "const" or "allOf" or "anyOf" or "oneOf" or "not" or "additionalProperties" or "items" or "minItems" or "maxItems" or "minLength" or "maxLength" or "minimum" or "maximum" or "description" or "title" or "example" or "examples" or "default" or "readOnly" or "writeOnly" or "deprecated" or "discriminator" or "format" or "$schema" or "$id" or "$ref") && !keyword.StartsWith("x-", StringComparison.Ordinal))
                     code.Append("result = null;\n");

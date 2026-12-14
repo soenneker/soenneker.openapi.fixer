@@ -10,6 +10,11 @@ public sealed partial class OpenApiFixer
     private static string NormalizeKiotaQueryParameters(string json)
     {
         JsonNode root = JsonNode.Parse(json)!;
+        return NormalizeKiotaQueryParametersCore(root) ? root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) : json;
+    }
+
+    private static bool NormalizeKiotaQueryParametersCore(JsonNode root)
+    {
         bool changed = false;
         foreach (string section in new[] { "paths", "webhooks" })
         {
@@ -22,7 +27,7 @@ public sealed partial class OpenApiFixer
                     if (path[verb] is not JsonObject operation) continue;
                     NormalizeParameters(operation["parameters"] as JsonArray);
                     if (verb != "get" || ResolveFormNode(root, operation["requestBody"]) is not JsonObject body ||
-                        body["required"]?.ToJsonString() == "true" || body["content"] is not JsonObject { Count: > 0 } content) continue;
+                        body["required"]?.BooleanOrNull() == true || body["content"] is not JsonObject { Count: > 0 } content) continue;
                     if (!content.All(p => p.Value is JsonObject media && ResolveFormNode(root, media["schema"]) is JsonObject schema &&
                         HasFormObjectShape(schema) && IsClosedFormObject(schema) && (schema["properties"] == null || schema["properties"] is JsonObject { Count: 0 }) &&
                         schema["required"] is not JsonArray { Count: > 0 })) continue;
@@ -32,7 +37,7 @@ public sealed partial class OpenApiFixer
                 }
             }
         }
-        return changed ? root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) : json;
+        return changed;
 
         void NormalizeParameters(JsonArray? parameters)
         {
@@ -46,7 +51,7 @@ public sealed partial class OpenApiFixer
                     ResolveFormNode(root, parameter["schema"]) is not JsonObject schema) continue;
                 // Providers such as Stripe use deepObject arrays for repeated bracketed keys.
                 // Express that wire format as an exploded form array so Kiota retains the brackets.
-                if (schema["type"]?.ToString() == "array" && parameter["explode"]?.ToJsonString() == "true" &&
+                if (schema["type"]?.ToString() == "array" && parameter["explode"]?.BooleanOrNull() == true &&
                     ResolveFormNode(root, schema["items"]) is JsonObject item && IsFormScalar(item))
                 {
                     string wireName = name + "[]";
@@ -59,7 +64,7 @@ public sealed partial class OpenApiFixer
                     changed = true;
                     continue;
                 }
-                if (parameter["required"]?.ToJsonString() == "true") continue;
+                if (parameter["required"]?.BooleanOrNull() == true) continue;
                 JsonObject? obj = null;
                 JsonObject? scalar = null;
                 if ((schema["anyOf"] ?? schema["oneOf"]) is JsonArray { Count: 2 } alternatives)

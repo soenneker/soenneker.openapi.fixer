@@ -10,6 +10,11 @@ public sealed partial class OpenApiFixer
     private static string NormalizeUnresolvedServerVariables(string json)
     {
         JsonNode root = JsonNode.Parse(json)!;
+        return NormalizeUnresolvedServerVariablesCore(root) ? root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) : json;
+    }
+
+    private static bool NormalizeUnresolvedServerVariablesCore(JsonNode root)
+    {
         bool changed = false;
         void Servers(JsonNode? node)
         {
@@ -40,6 +45,6 @@ public sealed partial class OpenApiFixer
                     foreach (string verb in new[] { "get", "post", "put", "patch", "delete", "head", "options", "trace" })
                         if (item[verb] is JsonObject operation) Servers(operation["servers"]);
                 }
-        return changed ? root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) : json;
+        return changed;
     }
 }

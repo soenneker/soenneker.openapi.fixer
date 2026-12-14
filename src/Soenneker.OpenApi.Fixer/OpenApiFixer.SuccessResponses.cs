@@ -11,6 +11,12 @@ public sealed partial class OpenApiFixer
     private static string ProjectDivergentSuccessResponses(string json)
     {
         JsonNode root = JsonNode.Parse(json)!;
+        return ProjectDivergentSuccessResponsesCore(root) ? root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) : json;
+    }
+
+    private static bool ProjectDivergentSuccessResponsesCore(JsonNode root)
+    {
+        HashSet<string>? knownNames = null;
         static bool IsJson(string mediaType)
         {
             string type = mediaType.Split(';')[0].Trim();
@@ -84,7 +90,7 @@ public sealed partial class OpenApiFixer
                             root["components"] = components = new JsonObject();
                         if (components["schemas"] is not JsonObject schemas)
                             components["schemas"] = schemas = new JsonObject();
-                        string name = OpenApiNameNormalizer.ReserveComponentName(schemas.Select(p => p.Key),
+                        string name = ReserveJsonSchemaName(schemas, ref knownNames,
                             (operation["operationId"]?.GetValue<string>() ?? method + " " + path) + " SuccessResponse", "Response");
                         schemas[name] = new JsonObject { ["anyOf"] = new JsonArray(alternatives.Select(s => s.DeepClone()).ToArray()) };
                         projection = new JsonObject { ["$ref"] = "#/components/schemas/" + name };
@@ -110,6 +116,6 @@ public sealed partial class OpenApiFixer
                 }
             }
         }
-        return changed ? root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) : json;
+        return changed;
     }
 }

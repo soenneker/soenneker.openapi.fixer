@@ -11,7 +11,13 @@ public sealed partial class OpenApiFixer
     private static string ProjectTaggedObjectUnions(string json)
     {
         JsonNode root = JsonNode.Parse(json)!;
-        if (root["components"]?["schemas"] is not JsonObject schemas) return json;
+        return ProjectTaggedObjectUnionsCore(root) ? root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) : json;
+    }
+
+    private static bool ProjectTaggedObjectUnionsCore(JsonNode root)
+    {
+        HashSet<string>? knownNames = null;
+        if (root["components"]?["schemas"] is not JsonObject schemas) return false;
         var owned = new HashSet<string>(StringComparer.Ordinal);
         var modelNames = new HashSet<string>(schemas.Select(p => p.Key), StringComparer.OrdinalIgnoreCase);
         bool changed = false;
@@ -35,8 +41,8 @@ public sealed partial class OpenApiFixer
             foreach (JsonNode? alternative in alternatives)
             {
                 if (alternative is not JsonObject reference || reference["$ref"] is not JsonValue id || !id.TryGetValue(out string? path) ||
-                    owned.Contains(path) || Resolve(reference) is not JsonObject branch || branch["type"]?.ToJsonString() != "\"object\"" ||
-                    branch["nullable"]?.ToJsonString() == "true" || branch["properties"] is not JsonObject ||
+                    owned.Contains(path) || Resolve(reference) is not JsonObject branch || branch["type"]?.StringOrNull() != "object" ||
+                    branch["nullable"]?.BooleanOrNull() == true || branch["properties"] is not JsonObject ||
                     branch["allOf"] != null || branch["oneOf"] != null || branch["anyOf"] != null || branch["discriminator"] != null) break;
                 branches.Add((path, branch));
             }
@@ -53,8 +59,8 @@ public sealed partial class OpenApiFixer
                     JsonArray? values = field?["enum"] as JsonArray;
                     if ((field?["const"] ?? field?["x-client-original-const"]) is JsonValue literal) values = new JsonArray(literal.DeepClone());
                     if (branch["required"] is not JsonArray required || !required.Any(v => v?.ToJsonString() == JsonValue.Create(tag)!.ToJsonString()) ||
-                        field?["type"]?.ToJsonString() != "\"string\"" || field["nullable"]?.ToJsonString() == "true" ||
-                        field["readOnly"]?.ToJsonString() == "true" || field["writeOnly"]?.ToJsonString() == "true" || values is not { Count: > 0 }) { valid = false; break; }
+                        field?["type"]?.StringOrNull() != "string" || field["nullable"]?.BooleanOrNull() == true ||
+                        field["readOnly"]?.BooleanOrNull() == true || field["writeOnly"]?.BooleanOrNull() == true || values is not { Count: > 0 }) { valid = false; break; }
                     foreach (JsonNode? value in values)
                     {
                         if (value is not JsonValue scalar || !scalar.TryGetValue(out string? label) || string.IsNullOrEmpty(label) || !labels.Add(label)) { valid = false; break; }
@@ -94,10 +100,10 @@ public sealed partial class OpenApiFixer
             if ((obj["oneOf"] ?? obj["anyOf"]) is JsonArray alternatives)
                 foreach (JsonObject array in alternatives.OfType<JsonObject>())
                 {
-                    if (array["type"]?.ToJsonString() != "\"array\"") continue;
+                    if (array["type"]?.StringOrNull() != "array") continue;
                     JsonObject? item = Resolve(array["items"]);
                     var visited = new HashSet<JsonObject>(ReferenceEqualityComparer.Instance);
-                    while (item?["type"]?.ToJsonString() == "\"array\"" && visited.Add(item)) item = Resolve(item["items"]);
+                    while (item?["type"]?.StringOrNull() == "array" && visited.Add(item)) item = Resolve(item["items"]);
                     if (item?["x-client-original-tagged-union"] != null && array["properties"] == null && array["discriminator"] == null)
                     {
                         // Kiota builds array-union item models from the array schema. Object properties
@@ -111,6 +117,6 @@ public sealed partial class OpenApiFixer
                 }
             return arrayChanged;
         });
-        return changed ? root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) : json;
+        return changed;
     }
 }

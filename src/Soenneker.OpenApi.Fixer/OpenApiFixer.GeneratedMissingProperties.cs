@@ -63,7 +63,7 @@ public sealed partial class OpenApiFixer
                 string type = "global::" + model;
                 return (type, "GetObjectValue<" + type + ">(" + type + ".CreateFromDiscriminatorValue)", "WriteObjectValue<" + type + ">", false, true);
             }
-            if (target?["type"]?.ToJsonString() == "\"string\"" && target["enum"] is JsonArray values && values.All(v => v is JsonValue scalar && scalar.TryGetValue<string>(out _)))
+            if (target?["type"]?.StringOrNull() == "string" && target["enum"] is JsonArray values && values.All(v => v is JsonValue scalar && scalar.TryGetValue<string>(out _)))
             {
                 string name = BuildSafeEnumMemberName(referenceName ?? hint);
                 var used = new HashSet<string>(StringComparer.Ordinal);

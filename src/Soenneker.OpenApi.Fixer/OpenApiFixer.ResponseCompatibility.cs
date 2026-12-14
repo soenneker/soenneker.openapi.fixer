@@ -22,6 +22,16 @@ public sealed partial class OpenApiFixer
             return json;
 
         JsonNode root = JsonNode.Parse(json)!;
+        return NormalizeKiotaResponseCompatibilityCore(root, options) ? root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) : json;
+    }
+
+    private static bool NormalizeKiotaResponseCompatibilityCore(JsonNode root, OpenApiFixerOptions options)
+    {
+        HashSet<string>? knownNames = null;
+        if (!options.ProjectCompatibleErrorResponses && !options.ProjectRawErrorResponses && !options.NormalizeUnsupportedStringFormats && !options.NormalizeUnsignedIntegerFormats &&
+            !options.NormalizeUnsupportedNumericFormats && !options.NormalizeUnsupportedContainerFormats)
+            return false;
+
         JsonObject? schemas = root["components"]?["schemas"] as JsonObject;
         var projected = new Dictionary<string, string>(StringComparer.Ordinal);
 
@@ -67,7 +77,7 @@ public sealed partial class OpenApiFixer
                 JsonNode? enumA = shapeA["enum"]?.DeepClone(), enumB = shapeB["enum"]?.DeepClone();
                 shapeA.Remove("enum");
                 shapeB.Remove("enum");
-                if (shapeA["type"]?.ToJsonString() == "\"string\"" && JsonNode.DeepEquals(shapeA, shapeB))
+                if (shapeA["type"]?.StringOrNull() == "string" && JsonNode.DeepEquals(shapeA, shapeB))
                 {
                     if (enumA is JsonArray valuesA && enumB is JsonArray valuesB)
                     {
@@ -102,9 +112,9 @@ public sealed partial class OpenApiFixer
                 JsonObject? branch = Resolve(alternative, "schemas");
                 if (branch != null && (branch["oneOf"] ?? branch["anyOf"]) is JsonArray)
                     branch = Project(branch, depth + 1);
-                if (branch?["type"]?.ToJsonString() != "\"object\"" || branch["properties"] is not JsonObject fields ||
+                if (branch?["type"]?.StringOrNull() != "object" || branch["properties"] is not JsonObject fields ||
                     !branch.All(p => Annotation(p.Key) || p.Key is "type" or "properties" or "required" ||
-                        (p.Key == "additionalProperties" && p.Value?.ToJsonString() == "true")))
+                        (p.Key == "additionalProperties" && p.Value?.BooleanOrNull() == true)))
                     return null;
 
                 var names = new HashSet<string>(branch["required"] is JsonArray list
@@ -157,7 +167,7 @@ public sealed partial class OpenApiFixer
                          mimeType.Equals("text/plain", StringComparison.OrdinalIgnoreCase)) &&
                         (schema["type"]?.ToJsonString() is "\"string\"" or "\"integer\"" or "\"number\"" or "\"boolean\"" or "\"array\"" ||
                          !schema.ContainsKey("properties") && (schema["oneOf"] is JsonArray { Count: > 0 } || schema["anyOf"] is JsonArray { Count: > 0 }) ||
-                         schema.All(p => Annotation(p.Key) || p.Key == "type" && p.Value?.ToJsonString() == "\"object\"") ||
+                         schema.All(p => Annotation(p.Key) || p.Key == "type" && p.Value?.StringOrNull() == "object") ||
                          schema["content"] is JsonObject && schema.All(p => Annotation(p.Key) || p.Key == "content")))
                     {
                         // Kiota needs an object model to create an exception mapping. The generated-code
@@ -172,7 +182,7 @@ public sealed partial class OpenApiFixer
                     }
                     if (model == null) continue;
                     string hint = media["schema"]?["$ref"]?.GetValue<string>()?.Split('/').Last() ?? "Response";
-                    string key = OpenApiNameNormalizer.ReserveComponentName(schemas.Select(p => p.Key), hint + " Error", "Model");
+                    string key = ReserveJsonSchemaName(schemas, ref knownNames, hint + " Error", "Model");
                     model["x-client-original-error-schema"] = media["schema"]!.DeepClone();
                     schemas[key] = model;
                     reference = "#/components/schemas/" + key;
@@ -191,8 +201,8 @@ public sealed partial class OpenApiFixer
         {
             if (options.NormalizeUnsupportedNumericFormats && schema["format"] is JsonValue numericFormat &&
                 numericFormat.TryGetValue(out string? numericName) &&
-                ((schema["type"]?.ToJsonString() == "\"integer\"" && numericName is "unix-time" or "timestamp") ||
-                 (schema["type"]?.ToJsonString() == "\"number\"" && numericName == "integer")))
+                ((schema["type"]?.StringOrNull() == "integer" && numericName is "unix-time" or "timestamp") ||
+                 (schema["type"]?.StringOrNull() == "number" && numericName == "integer")))
             {
                 schema["x-client-original-format"] ??= numericFormat.DeepClone();
                 if (numericName is "unix-time" or "timestamp") schema["format"] = "int64";
@@ -201,8 +211,8 @@ public sealed partial class OpenApiFixer
             }
             if (options.NormalizeUnsignedIntegerFormats && schema["format"] is JsonValue unsignedFormat &&
                 unsignedFormat.TryGetValue(out string? unsignedName) && unsignedName is "uint32" or "uint64" &&
-                (schema["type"]?.ToJsonString() == "\"integer\"" || schema["type"] is JsonArray integerTypes &&
-                    integerTypes.Any(t => t?.ToJsonString() == "\"integer\"") &&
+                (schema["type"]?.StringOrNull() == "integer" || schema["type"] is JsonArray integerTypes &&
+                    integerTypes.Any(t => t?.StringOrNull() == "integer") &&
                     integerTypes.All(t => t?.ToJsonString() is "\"integer\"" or "\"null\"")))
             {
                 if (unsignedName == "uint64" && schema["multipleOf"] is JsonValue step &&
@@ -216,7 +226,7 @@ public sealed partial class OpenApiFixer
                     if (schema["type"] is JsonArray nullableTypes)
                         for (int i = 0; i < nullableTypes.Count; i++)
                         {
-                            if (nullableTypes[i]?.ToJsonString() == "\"integer\"") nullableTypes[i] = "number";
+                            if (nullableTypes[i]?.StringOrNull() == "integer") nullableTypes[i] = "number";
                         }
                     else schema["type"] = "number";
                     if (schema["multipleOf"] is JsonValue multiple && multiple.TryGetValue<decimal>(out decimal numerator))
@@ -238,7 +248,7 @@ public sealed partial class OpenApiFixer
                 otherFormat.TryGetValue(out string? otherName) && !string.IsNullOrEmpty(otherName))
             {
                 string? numericType = schema["type"] is JsonArray nullable
-                    ? nullable.Count(t => t?.ToJsonString() != "\"null\"") == 1
+                    ? nullable.Count(t => t?.StringOrNull() != "null") == 1
                         ? nullable.OfType<JsonValue>().Select(t => t.GetValue<string>()).FirstOrDefault(t => t != "null") : null
                     : schema["type"] is JsonValue scalarType && scalarType.TryGetValue(out string? valueType) ? valueType : null;
                 bool integralFormat = otherName is "int8" or "uint8" or "int16" or "uint16" or "int32" or "int64";
@@ -262,14 +272,14 @@ public sealed partial class OpenApiFixer
             }
             if (!options.NormalizeUnsupportedStringFormats || schema["format"] is not JsonValue format ||
                 !format.TryGetValue(out string? name) || string.IsNullOrEmpty(name) || SupportedKiotaStringFormats.Contains(name) ||
-                !(schema["type"] == null || schema["type"]?.ToJsonString() == "\"string\"" || schema["type"] is JsonArray types &&
-                    types.Any(t => t?.ToJsonString() == "\"string\"") && types.All(t => t?.ToJsonString() is "\"string\"" or "\"null\"")))
+                !(schema["type"] == null || schema["type"]?.StringOrNull() == "string" || schema["type"] is JsonArray types &&
+                    types.Any(t => t?.StringOrNull() == "string") && types.All(t => t?.ToJsonString() is "\"string\"" or "\"null\"")))
                 return false;
             schema["x-client-original-format"] ??= format.DeepClone();
             schema.Remove("format");
             return true;
         });
-        return changed ? root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) : json;
+        return changed;
     }
 }
 

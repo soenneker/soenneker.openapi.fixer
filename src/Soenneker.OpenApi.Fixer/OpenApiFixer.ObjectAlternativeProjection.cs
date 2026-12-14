@@ -8,9 +8,8 @@ namespace Soenneker.OpenApi.Fixer;
 
 public sealed partial class OpenApiFixer
 {
-    private static string ProjectCompatibleObjectAlternatives(string json)
+    private static bool ProjectCompatibleObjectAlternatives(JsonNode root)
     {
-        JsonNode root = JsonNode.Parse(json)!;
         JsonObject? schemas = root["components"]?["schemas"] as JsonObject;
 
         JsonObject? Resolve(JsonNode? node)
@@ -41,10 +40,10 @@ public sealed partial class OpenApiFixer
             foreach (JsonNode? alternative in alternatives)
             {
                 JsonObject? branch = Resolve(alternative);
-                if (branch == null || branch["type"]?.ToJsonString() != "\"object\"" ||
+                if (branch == null || branch["type"]?.StringOrNull() != "object" ||
                     branch["properties"] is not JsonObject fields ||
                     !branch.All(p => Annotation(p.Key) || p.Key is "type" or "properties" or "required" ||
-                        (p.Key == "additionalProperties" && p.Value?.ToJsonString() == "true"))) return false;
+                        (p.Key == "additionalProperties" && p.Value?.BooleanOrNull() == true))) return false;
 
                 var branchRequired = new HashSet<string>(branch["required"] is JsonArray names
                     ? names.Select(n => n!.GetValue<string>()) : [], StringComparer.Ordinal);
@@ -71,6 +70,6 @@ public sealed partial class OpenApiFixer
                 schema["required"] = new JsonArray(required.Order(StringComparer.Ordinal).Select(n => (JsonNode?)JsonValue.Create(n)).ToArray());
             return true;
         });
-        return changed ? root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) : json;
+        return changed;
     }
 }

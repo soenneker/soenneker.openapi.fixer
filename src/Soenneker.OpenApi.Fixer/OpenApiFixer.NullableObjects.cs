@@ -11,6 +11,11 @@ public sealed partial class OpenApiFixer
     private static string NormalizeNullableObjectUnions(string json)
     {
         JsonNode root = JsonNode.Parse(json)!;
+        return NormalizeNullableObjectUnionsCore(root) ? root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) : json;
+    }
+
+    private static bool NormalizeNullableObjectUnionsCore(JsonNode root)
+    {
         bool version30 = root["openapi"]?.GetValue<string>().StartsWith("3.0", StringComparison.Ordinal) == true;
         static bool Annotation(string name) => name is "title" or "description" or "$comment" or "example" or "examples" or
             "default" or "deprecated" or "readOnly" or "writeOnly" or "externalDocs" or "xml" || name.StartsWith("x-", StringComparison.Ordinal);
@@ -34,10 +39,10 @@ public sealed partial class OpenApiFixer
             int nulls = 0;
             foreach (JsonNode? branch in alternatives)
             {
-                if (branch is JsonObject { Count: 1 } nullBranch && nullBranch["type"]?.ToJsonString() == "\"null\"") nulls++;
+                if (branch is JsonObject { Count: 1 } nullBranch && nullBranch["type"]?.StringOrNull() == "null") nulls++;
                 else nonNull = branch;
             }
-            if (nulls != 1 || Resolve(nonNull) is not JsonObject target || target["type"]?.ToJsonString() != "\"object\"" ||
+            if (nulls != 1 || Resolve(nonNull) is not JsonObject target || target["type"]?.StringOrNull() != "object" ||
                 !target.All(p => Annotation(p.Key) || p.Key is "type" or "properties" or "required" or "additionalProperties" or
                     "patternProperties" or "propertyNames" or "minProperties" or "maxProperties")) return false;
             JsonObject copy = target.DeepClone().AsObject();
@@ -52,6 +57,6 @@ public sealed partial class OpenApiFixer
             foreach ((string key, JsonNode? value) in copy) schema[key] = value?.DeepClone();
             return true;
         });
-        return changed ? root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) : json;
+        return changed;
     }
 }

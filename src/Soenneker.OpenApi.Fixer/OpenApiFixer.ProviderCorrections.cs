@@ -11,8 +11,13 @@ public sealed partial class OpenApiFixer
     private static string CorrectKnownProviderOperations(string json)
     {
         JsonNode root = JsonNode.Parse(json)!;
+        return CorrectKnownProviderOperationsCore(root) ? root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) : json;
+    }
+
+    private static bool CorrectKnownProviderOperationsCore(JsonNode root)
+    {
         if (root["paths"] is not JsonObject paths)
-            return json;
+            return false;
         bool HasScopedHost(JsonNode? servers, string host) => servers is JsonArray list && list.Any(server =>
             Uri.TryCreate(server?["url"]?.GetValue<string>(), UriKind.Absolute, out Uri? uri) &&
             uri.Host.Equals(host, StringComparison.OrdinalIgnoreCase));
@@ -41,17 +46,17 @@ public sealed partial class OpenApiFixer
             bool emptyLinkedInExport = (HasHost("api.linkedin.com") || HasScopedHost(operation["servers"], "api.linkedin.com") || HasScopedHost(item?["servers"], "api.linkedin.com") ||
                 root["x-postman-warnings"] != null && root["info"]?["title"]?.ToString() == "LinkedIn Live Events" ||
                 root["x-merged-postman-collections"] != null && root["info"]?["title"]?.ToString() == "LinkedIn API") &&
-                body["required"]?.ToJsonString() != "true" && body["content"] is JsonObject { Count: > 0 } linkedInContent &&
+                body["required"]?.BooleanOrNull() != true && body["content"] is JsonObject { Count: > 0 } linkedInContent &&
                 linkedInContent.All(p => p.Value is JsonObject linkedInMedia &&
                     (linkedInMedia["x-postman-raw-body"]?.ToJsonString() == "\"\"" ||
                      linkedInMedia["examples"] is JsonObject { Count: > 0 } examples &&
                      examples.All(e => e.Value is JsonObject example && example["value"]?.ToJsonString() == "\"\"") &&
-                     ResolveFormNode(root, linkedInMedia["schema"])?["type"]?.ToJsonString() == "\"string\""));
+                     ResolveFormNode(root, linkedInMedia["schema"])?["type"]?.StringOrNull() == "string"));
             if (!virtualNetwork && !audioFrames && !contentExamples && !emptyLinkedInExport) continue;
             operation["x-client-original-request-body"] ??= body.DeepClone();
             operation.Remove("requestBody");
             changed = true;
         }
-        return changed ? root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) : json;
+        return changed;
     }
 }

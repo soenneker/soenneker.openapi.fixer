@@ -8,9 +8,8 @@ namespace Soenneker.OpenApi.Fixer;
 
 public sealed partial class OpenApiFixer
 {
-    private static string HoistNegationOnlyAllOfBranches(string json)
+    private static bool HoistNegationOnlyAllOfBranches(JsonNode root)
     {
-        JsonNode root = JsonNode.Parse(json)!;
         bool changed = OpenApiJsonSchemaWalker.Visit(root, (schema, _) =>
         {
             if (schema["type"]?.ToString() != "object" || schema["allOf"] is not JsonArray branches)
@@ -38,12 +37,11 @@ public sealed partial class OpenApiFixer
                 schema.Remove("allOf");
             return hoisted;
         });
-        return changed ? root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) : json;
+        return changed;
     }
 
-    private static string CollapseAnnotationOnlyAllOfWrappers(string json)
+    private static bool CollapseAnnotationOnlyAllOfWrappers(JsonNode root)
     {
-        JsonNode root = JsonNode.Parse(json)!;
         JsonObject? components = root["components"]?["schemas"] as JsonObject;
         var cycleCache = new Dictionary<string, bool>(StringComparer.Ordinal);
         bool HasReferenceCycle(JsonNode? node, HashSet<string> active)
@@ -89,7 +87,7 @@ public sealed partial class OpenApiFixer
                     if (other is not JsonObject { Count: 1 } reference || reference["$ref"]?.GetValue<string>() is not string id ||
                         !id.StartsWith(prefix, StringComparison.Ordinal) ||
                         components?[id[prefix.Length..].Replace("~1", "/").Replace("~0", "~")] is not JsonObject target ||
-                        target["nullable"]?.ToJsonString() == "true" || target["anyOf"] is not JsonArray { Count: > 0 } narrower ||
+                        target["nullable"]?.BooleanOrNull() == true || target["anyOf"] is not JsonArray { Count: > 0 } narrower ||
                         !narrower.All(branch => wider.Any(alternative => JsonNode.DeepEquals(branch, alternative))))
                         continue;
 
@@ -136,6 +134,6 @@ public sealed partial class OpenApiFixer
             }
             return collapsed;
         });
-        return changed ? root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) : json;
+        return changed;
     }
 }

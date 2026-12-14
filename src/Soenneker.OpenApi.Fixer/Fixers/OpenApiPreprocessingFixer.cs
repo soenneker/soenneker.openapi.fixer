@@ -340,7 +340,7 @@ public sealed partial class OpenApiPreprocessingFixer : IOpenApiPreprocessingFix
         changed |= NormalizeIntegerValues(obj);
         // OpenAPI.NET loses 3.0 nullable on typeless compositions during its model round-trip.
         // Carry the explicit wire contract through extraction until JSON serialization restores it.
-        if (!normalizeLegacyNullable && obj["nullable"]?.ToJsonString() == "true" && obj["type"] == null
+        if (!normalizeLegacyNullable && obj["nullable"]?.BooleanOrNull() == true && obj["type"] == null
             && obj["x-client-original-nullable"] == null)
         {
             obj["x-client-original-nullable"] = true;
@@ -359,7 +359,7 @@ public sealed partial class OpenApiPreprocessingFixer : IOpenApiPreprocessingFix
 
         // Some publishers repeat the primitive type as a format, including on array items.
         // This is not a string format understood by Kiota; retain all actual format constraints.
-        if (obj["type"]?.ToJsonString() == "\"string\"" && obj["format"]?.ToJsonString() == "\"string\"")
+        if (obj["type"]?.StringOrNull() == "string" && obj["format"]?.StringOrNull() == "string")
             changed |= obj.Remove("format");
 
         foreach (string key in new[] { "allOf", "anyOf", "oneOf" })

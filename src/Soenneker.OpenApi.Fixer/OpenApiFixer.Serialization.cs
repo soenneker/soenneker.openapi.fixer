@@ -17,15 +17,14 @@ namespace Soenneker.OpenApi.Fixer;
 
 public sealed partial class OpenApiFixer
 {
-    private static string RestoreUnrecognizedSchemaKeywords(string json)
+    private static bool RestoreUnrecognizedSchemaKeywords(JsonNode root)
     {
-        JsonNode root = JsonNode.Parse(json)!;
         bool changed = OpenApiJsonSchemaWalker.Visit(root, (schema, _) =>
         {
             // OpenAPI.NET retains unsupported JSON Schema keywords but serializes its
             // storage dictionary as a keyword. Put those original keywords back in place.
             bool changed = false;
-            if (schema["x-client-original-nullable"]?.ToJsonString() == "true")
+            if (schema["x-client-original-nullable"]?.BooleanOrNull() == true)
             {
                 schema["nullable"] = true;
                 schema.Remove("x-client-original-nullable");
@@ -42,7 +41,7 @@ public sealed partial class OpenApiFixer
                 changed |= schema.Remove("const");
             return changed;
         });
-        return changed ? root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) : json;
+        return changed;
     }
 
     private static string NormalizeMediaType(string mediaType)
@@ -327,6 +326,11 @@ public sealed partial class OpenApiFixer
         if (root is null)
             return json;
 
+        return NormalizeKiotaIncompatibleMultiTypesCore(root) ? root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) : json;
+    }
+
+    private bool NormalizeKiotaIncompatibleMultiTypesCore(JsonNode root)
+    {
         var normalized = 0;
         OpenApiJsonSchemaWalker.Visit(root, (schema, _) =>
         {
@@ -338,7 +342,7 @@ public sealed partial class OpenApiFixer
         int narrowed = NarrowKiotaIncompatibleMixedUnionAllOfReferences(root);
 
         if (normalized == 0 && narrowed == 0)
-            return json;
+            return false;
 
         if (normalized > 0)
             _logger.LogVerbose("Normalized {Count} multi-type schemas into Kiota-compatible anyOf constraints", normalized);
@@ -346,7 +350,7 @@ public sealed partial class OpenApiFixer
         if (narrowed > 0)
             _logger.LogVerbose("Narrowed {Count} mixed-union allOf references to their object-compatible branches", narrowed);
 
-        return root.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
+        return true;
     }
 
     private static int NarrowKiotaIncompatibleMixedUnionAllOfReferences(JsonNode root)

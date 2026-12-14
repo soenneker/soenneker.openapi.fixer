@@ -184,7 +184,9 @@ internal static class OpenApiNameNormalizer
 
     public static string ReserveComponentName(IEnumerable<string> existingNames, string baseName, string fallbackSuffix)
     {
-        var reserved = new HashSet<string>(existingNames, StringComparer.OrdinalIgnoreCase);
+        var reserved = existingNames is HashSet<string> names && names.Comparer.Equals(StringComparer.OrdinalIgnoreCase)
+            ? names
+            : new HashSet<string>(existingNames, StringComparer.OrdinalIgnoreCase);
         string candidate = NormalizeComponentName(baseName);
 
         if (!reserved.Contains(candidate))
@@ -288,17 +290,10 @@ internal static class OpenApiNameNormalizer
         var builder = new PooledStringBuilder(input.Length);
         try
         {
-            MatchCollection matches = _tokenRegex.Matches(input);
+            foreach (ValueMatch match in _tokenRegex.EnumerateMatches(input))
+                AppendToken(ref builder, input.AsSpan(match.Index, match.Length));
 
-            foreach (Match match in matches)
-            {
-                if (!match.Success || match.Value.Length == 0)
-                    continue;
-
-                AppendToken(ref builder, match.Value);
-            }
-
-            return builder.ToString();
+            return builder.AsSpan().SequenceEqual(input) ? input : builder.ToString();
         }
         finally
         {
@@ -306,7 +301,7 @@ internal static class OpenApiNameNormalizer
         }
     }
 
-    private static void AppendToken(ref PooledStringBuilder builder, string token)
+    private static void AppendToken(ref PooledStringBuilder builder, ReadOnlySpan<char> token)
     {
         if (IsAllDigits(token))
         {
@@ -317,21 +312,30 @@ internal static class OpenApiNameNormalizer
             return;
         }
 
-        if (_acronyms.TryGetValue(token, out string? acronym))
+        if (_acronyms.GetAlternateLookup<ReadOnlySpan<char>>().TryGetValue(token, out string? acronym))
         {
             builder.Append(acronym);
             return;
         }
 
-        string lower = token.ToLowerInvariant();
+        builder.Append(char.ToUpperInvariant(char.ToLowerInvariant(token[0])));
+        ReadOnlySpan<char> rest = token[1..];
+        if (rest.IsEmpty)
+            return;
 
-        builder.Append(char.ToUpperInvariant(lower[0]));
-
-        if (lower.Length > 1)
-            builder.Append(lower.AsSpan(1));
+        if (rest.IndexOfAnyInRange('A', 'Z') < 0 && System.Text.Ascii.IsValid(rest))
+            builder.Append(rest);
+        else if (rest.Length <= 128)
+        {
+            Span<char> lower = stackalloc char[rest.Length];
+            rest.ToLowerInvariant(lower);
+            builder.Append(lower);
+        }
+        else
+            builder.Append(rest.ToString().ToLowerInvariant());
     }
 
-    private static bool IsAllDigits(string value)
+    private static bool IsAllDigits(ReadOnlySpan<char> value)
     {
         for (var i = 0; i < value.Length; i++)
         {
@@ -349,7 +353,12 @@ internal static class OpenApiNameNormalizer
 
     private static bool IsCSharpKeyword(string value)
     {
-        return _csharpKeywords.Contains(value.ToLowerInvariant());
+        if (value.Length > 32)
+            return _csharpKeywords.Contains(value.ToLowerInvariant());
+
+        Span<char> lower = stackalloc char[value.Length];
+        value.AsSpan().ToLowerInvariant(lower);
+        return _csharpKeywords.GetAlternateLookup<ReadOnlySpan<char>>().Contains(lower);
     }
 
     private static string BuildRouteOperationName(HttpMethod? method, string? path)
