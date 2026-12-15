@@ -257,7 +257,7 @@ internal static class OpenApiJsonCompositionNormalizer
                         intersection.Add(alternative?.DeepClone());
                         var leaf = new JsonObject { ["allOf"] = intersection };
                         Visit(leaf);
-                        distributed.Add(leaf);
+                        distributed.Add((JsonNode)leaf);
                     }
                     foreach (string key in schema.Select(p => p.Key).Where(key => !Annotation(key)).ToArray()) schema.Remove(key);
                     schema[unionKey] = distributed;

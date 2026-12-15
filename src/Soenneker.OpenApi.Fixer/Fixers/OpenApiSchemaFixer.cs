@@ -234,32 +234,10 @@ public sealed class OpenApiSchemaFixer : IOpenApiSchemaFixer
             }
         }
 
-        // Clean example values
-        if (schema.Example != null)
+        if (schema.Examples is { Count: > 0 } examples)
         {
-            try
-            {
-                if (schema.Example is JsonValue jsonValue)
-                {
-                    JsonValueKind valueKind = jsonValue.GetValueKind();
-                    if (valueKind == JsonValueKind.String)
-                    {
-                        var stringValue = jsonValue.GetValue<string>();
-                        if (stringValue != null)
-                        {
-                            // Remove any control characters that could cause JSON serialization issues
-                            var cleanedString = stringValue;
-                            schemaToModify.Example = JsonValue.Create(cleanedString);
-                        }
-                    }
-                }
-            }
-            catch
-            {
-                // Remove invalid example values
-                _logger.LogWarning("Removing invalid example value from schema");
-                schemaToModify.Example = null;
-            }
+            schemaToModify.Examples = [.. examples];
+            SanitizeExample(schemaToModify);
         }
 
         // Clean description
@@ -820,28 +798,31 @@ public sealed class OpenApiSchemaFixer : IOpenApiSchemaFixer
                     InjectTypeForNullable(concreteS, visited);
     }
 
-    private static void SanitizeExample(OpenApiSchema s)
+    private static void SanitizeExample(OpenApiSchema schema)
     {
-        if (s?.Example is JsonArray arr && arr.Count > 0)
+        if (schema.Examples is not { Count: > 0 } examples)
+            return;
+
+        for (int i = examples.Count - 1; i >= 0; i--)
         {
-            if (s.Type == JsonSchemaType.String && arr.First() is JsonValue firstValue)
+            if (examples[i] is JsonArray { Count: > 0 } array && schema.Type != JsonSchemaType.Array)
             {
-                // Check if the value can be converted to string
-                if (firstValue.TryGetValue(out string? stringValue) && stringValue != null)
-                    s.Example = JsonValue.Create(stringValue);
+                if (schema.Type == JsonSchemaType.String && array[0] is JsonValue first &&
+                    first.TryGetValue(out string? text) && text != null)
+                    examples[i] = JsonValue.Create(text)!;
                 else
-                    s.Example = null;
+                {
+                    examples.RemoveAt(i);
+                    continue;
+                }
             }
-            else if (s.Type != JsonSchemaType.Array)
-                s.Example = null;
+
+            if (examples[i] is JsonValue value && value.TryGetValue(out string? example) && example?.Length > 5_000)
+                examples.RemoveAt(i);
         }
 
-        if (s?.Example is JsonValue str)
-        {
-            // Check if the value can be converted to string
-            if (str.TryGetValue(out string? strValue) && strValue != null && strValue.Length > 5_000)
-                s.Example = null;
-        }
+        if (examples.Count == 0)
+            schema.Examples = null;
     }
 
     public void DeduplicateCompositionBranches(OpenApiDocument document)
@@ -1147,7 +1128,7 @@ public sealed class OpenApiSchemaFixer : IOpenApiSchemaFixer
         target.AdditionalPropertiesAllowed = valueBranch.AdditionalPropertiesAllowed;
         target.AllOf = valueBranch.AllOf;
         target.Default ??= valueBranch.Default;
-        target.Example ??= valueBranch.Example;
+        target.Examples ??= valueBranch.Examples is { } sourceExamples ? [.. sourceExamples] : null;
         target.Description ??= valueBranch.Description;
 
         IList<IOpenApiSchema>? nestedAnyOf = valueBranch.AnyOf;

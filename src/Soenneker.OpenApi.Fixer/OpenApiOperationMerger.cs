@@ -21,7 +21,7 @@ internal static class OpenApiOperationMerger
         JsonArray aliases = target.Extensions.TryGetValue(aliasesKey, out IOpenApiExtension? extension) && extension is JsonNodeExtension { Node: JsonArray prior }
             ? prior.DeepClone().AsArray() : new JsonArray();
         foreach (string? id in new[] { target.OperationId, source.OperationId })
-            if (!string.IsNullOrWhiteSpace(id) && !aliases.Any(n => n?.GetValue<string>() == id)) aliases.Add(JsonValue.Create(id));
+            if (!string.IsNullOrWhiteSpace(id) && !aliases.Any(n => n?.GetValue<string>() == id)) aliases.Add((JsonNode?)JsonValue.Create(id));
         target.Extensions[aliasesKey] = new JsonNodeExtension(aliases);
         target.Servers = (target.Servers ?? new List<OpenApiServer>()).Concat(source.Servers ?? new List<OpenApiServer>()).ToList();
         target.Description = Join(target.Description, source.Description);

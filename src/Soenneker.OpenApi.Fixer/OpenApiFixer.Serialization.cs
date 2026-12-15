@@ -107,7 +107,7 @@ public sealed partial class OpenApiFixer
         IOpenApiSchema? s = media.Schema;
         bool schemaEmpty = s == null || (s.Type == null && (s.Properties == null || !s.Properties.Any()) && s.Items == null &&
                                          (s.AllOf == null || !s.AllOf.Any()) && (s.AnyOf == null || !s.AnyOf.Any()) && (s.OneOf == null || !s.OneOf.Any()));
-        bool hasExample = s?.Example != null || (media.Examples?.Any() == true);
+        bool hasExample = s?.Examples is { Count: > 0 } || (media.Examples?.Any() == true);
         return schemaEmpty && !hasExample;
     }
 

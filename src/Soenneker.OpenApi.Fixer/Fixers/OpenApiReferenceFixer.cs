@@ -133,7 +133,7 @@ public sealed class OpenApiReferenceFixer : IOpenApiReferenceFixer
                     return true;
                 });
                 foreach (var entry in schemaJson)
-                    keywords[entry.Key] = entry.Value?.DeepClone();
+                    keywords[entry.Key] = entry.Value?.DeepClone()!;
             }
 
             IOpenApiSchema? PatchChild(IOpenApiSchema? child)
