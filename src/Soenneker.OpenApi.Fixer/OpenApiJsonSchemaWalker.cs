@@ -113,8 +113,7 @@ internal static class OpenApiJsonSchemaWalker
             if (normalizeBooleanSchemas && kind == "schema" && node is JsonValue value && value.TryGetValue(out bool allowed))
             {
                 JsonObject replacement = allowed ? new JsonObject() : new JsonObject { ["not"] = new JsonObject() };
-                if (node.Parent is JsonArray array) array[node.GetElementIndex()] = replacement;
-                else if (node.Parent is JsonObject parent) parent[node.GetPropertyName()] = replacement;
+                node.ReplaceWith(replacement);
                 node = replacement;
                 changed = true;
             }

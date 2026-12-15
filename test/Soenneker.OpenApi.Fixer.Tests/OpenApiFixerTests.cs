@@ -1649,9 +1649,9 @@ public sealed class OpenApiFixerTests : HostedUnitTest
         await Assert.That(document.Components.Schemas.ContainsKey("git-tag")).IsFalse();
 
         IOpenApiPathItem pathItem = document.Paths["/git/tags/{sha}"]!;
-        OpenApiOperation operation = pathItem.Operations![HttpMethod.Get]!;
-        IOpenApiResponse response = operation.Responses!["200"]!;
-        IOpenApiMediaType mediaType = response.Content!["application/json"]!;
+        OpenApiOperation operation = pathItem.Operations[HttpMethod.Get]!;
+        IOpenApiResponse response = operation.Responses["200"]!;
+        IOpenApiMediaType mediaType = response.Content["application/json"]!;
         var schemaReference = mediaType.Schema as OpenApiSchemaReference;
 
         await Assert.That(schemaReference).IsNotNull();
@@ -2875,9 +2875,9 @@ public sealed class OpenApiFixerTests : HostedUnitTest
         await Assert.That(document.Components.Schemas.ContainsKey("ActionsListRepoSecrets_200")).IsFalse();
 
         IOpenApiPathItem pathItem = document.Paths["/repos/{owner}/{repo}/actions/secrets"]!;
-        OpenApiOperation operation = pathItem.Operations![HttpMethod.Get]!;
-        IOpenApiResponse response = operation.Responses!["200"]!;
-        IOpenApiMediaType mediaType = response.Content!["application/json"]!;
+        OpenApiOperation operation = pathItem.Operations[HttpMethod.Get]!;
+        IOpenApiResponse response = operation.Responses["200"]!;
+        IOpenApiMediaType mediaType = response.Content["application/json"]!;
         var schemaReference = mediaType.Schema as OpenApiSchemaReference;
 
         await Assert.That(schemaReference).IsNotNull();
@@ -2953,9 +2953,9 @@ public sealed class OpenApiFixerTests : HostedUnitTest
         await Assert.That(document.Components.Schemas.ContainsKey("ActionsListRepoSecrets200")).IsFalse();
 
         IOpenApiPathItem pathItem = document.Paths["/repos/{owner}/{repo}/actions/secrets"]!;
-        OpenApiOperation operation = pathItem.Operations![HttpMethod.Get]!;
-        IOpenApiResponse response = operation.Responses!["200"]!;
-        IOpenApiMediaType mediaType = response.Content!["application/json"]!;
+        OpenApiOperation operation = pathItem.Operations[HttpMethod.Get]!;
+        IOpenApiResponse response = operation.Responses["200"]!;
+        IOpenApiMediaType mediaType = response.Content["application/json"]!;
         var inlineSchema = mediaType.Schema as OpenApiSchema;
 
         await Assert.That(inlineSchema).IsNotNull();
@@ -3456,8 +3456,8 @@ public sealed class OpenApiFixerTests : HostedUnitTest
         await Assert.That(document.Components.Schemas.ContainsKey("CreateWidgetapplicationJsonBody")).IsTrue();
 
         IOpenApiPathItem pathItem = document.Paths["/widgets"]!;
-        OpenApiOperation operation = pathItem.Operations![HttpMethod.Post]!;
-        IOpenApiMediaType mediaType = operation.RequestBody!.Content!["application/json"];
+        OpenApiOperation operation = pathItem.Operations[HttpMethod.Post]!;
+        IOpenApiMediaType mediaType = operation.RequestBody!.Content["application/json"];
         var schemaReference = mediaType.Schema as OpenApiSchemaReference;
 
         await Assert.That(schemaReference).IsNotNull();

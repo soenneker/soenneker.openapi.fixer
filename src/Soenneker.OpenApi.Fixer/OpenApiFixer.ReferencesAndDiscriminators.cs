@@ -483,4 +483,10 @@ public sealed partial class OpenApiFixer
         }
     }
 
+    /// <summary>
+    /// Ensures that any discriminator mapping or union branch never points to an enum schema.
+    /// If a target is an enum, we create an object wrapper and retarget both the branch and the mapping.
+    /// This prevents Kiota CodeEnum→CodeClass cast crashes.
+    /// </summary>
+
 }

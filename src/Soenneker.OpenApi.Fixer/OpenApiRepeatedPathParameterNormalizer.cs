@@ -74,6 +74,7 @@ internal static class OpenApiRepeatedPathParameterNormalizer
                     Deprecated = source.Deprecated,
                     Style = source.Style,
                     Explode = source.Explode,
+                    AllowEmptyValue = source.AllowEmptyValue,
                     AllowReserved = source.AllowReserved,
                     Examples = source.Examples,
                     Example = source.Example,
