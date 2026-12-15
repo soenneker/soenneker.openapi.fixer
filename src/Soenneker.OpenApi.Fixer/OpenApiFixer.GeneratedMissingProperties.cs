@@ -22,7 +22,7 @@ public sealed partial class OpenApiFixer
             schemas[declaration.Groups["name"].Value] is not JsonObject schema) return source;
         string space = ns.Groups["name"].Value;
         const string untyped = "global::Microsoft.Kiota.Abstractions.Serialization.UntypedNode";
-        string Quote(string value) => JsonSerializer.Serialize(value);
+        string Quote(string value) => JsonSerializer.Serialize(value, GeneratedCodeJsonContext.Default.String);
         JsonObject? Resolve(JsonNode? node)
         {
             var seen = new HashSet<string>(StringComparer.Ordinal);
@@ -47,7 +47,7 @@ public sealed partial class OpenApiFixer
         }
         Collect(schema);
         var existingFields = Regex.Matches(source, "\\{\\s*(?<wire>\"(?:\\\\.|[^\"\\\\])*\")\\s*,\\s*\\w+\\s*=>")
-            .Select(match => JsonSerializer.Deserialize<string>(match.Groups["wire"].Value)!).ToHashSet(StringComparer.Ordinal);
+            .Select(match => JsonSerializer.Deserialize(match.Groups["wire"].Value, GeneratedCodeJsonContext.Default.String)).ToHashSet(StringComparer.Ordinal);
         foreach (string wire in properties.Select(p => p.Key).ToArray())
             if (existingFields.Contains(wire)) properties.Remove(wire);
         if (properties.Count == 0) return source;

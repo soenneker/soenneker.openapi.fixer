@@ -75,6 +75,35 @@ public sealed class OpenApiFixerTests : HostedUnitTest
     }
 
     [Test]
+    public async ValueTask Fix_should_keep_singular_and_plural_schema_examples_separate(CancellationToken cancellationToken)
+    {
+        string path = Path.Combine(Path.GetTempPath(), $"schema-examples-{Guid.NewGuid():N}.json");
+        const string spec = """
+            {
+              "openapi": "3.1.0", "info": { "title": "Examples", "version": "1" }, "paths": {},
+              "components": { "schemas": { "Fields": { "type": "object", "properties": {
+                "name": { "type": "string", "example": ["legacy"], "examples": [["first"], [42], "second"] },
+                "tags": { "type": "array", "items": { "type": "string" }, "example": ["keep", "both"] }
+              } } } }
+            }
+            """;
+        try
+        {
+            await _fileUtil.Write(path, spec, cancellationToken: cancellationToken);
+            await _util.Fix(path, path, cancellationToken);
+            JsonNode root = await ReadJsonNode(path, cancellationToken: cancellationToken);
+            JsonNode properties = root["components"]!["schemas"]!["Fields"]!["properties"]!;
+            await Assert.That(properties["name"]!["example"]?.GetValue<string>()).IsEqualTo("legacy");
+            await Assert.That(properties["name"]!["examples"]?.ToJsonString()).IsEqualTo("""["first","second"]""");
+            await Assert.That(properties["tags"]!["example"]?.ToJsonString()).IsEqualTo("""["keep","both"]""");
+        }
+        finally
+        {
+            await _fileUtil.Delete(path);
+        }
+    }
+
+    [Test]
     public async ValueTask Fix_should_handle_boolean_property_schemas(CancellationToken cancellationToken)
     {
         string path = Path.Combine(Path.GetTempPath(), $"boolean-schemas-{Guid.NewGuid():N}.json");
@@ -1649,9 +1678,9 @@ public sealed class OpenApiFixerTests : HostedUnitTest
         await Assert.That(document.Components.Schemas.ContainsKey("git-tag")).IsFalse();
 
         IOpenApiPathItem pathItem = document.Paths["/git/tags/{sha}"]!;
-        OpenApiOperation operation = pathItem.Operations[HttpMethod.Get]!;
-        IOpenApiResponse response = operation.Responses["200"]!;
-        IOpenApiMediaType mediaType = response.Content["application/json"]!;
+        OpenApiOperation operation = pathItem.Operations?[HttpMethod.Get] ?? throw new InvalidOperationException("Missing operations.");
+        IOpenApiResponse response = operation.Responses?["200"] ?? throw new InvalidOperationException("Missing responses.");
+        IOpenApiMediaType mediaType = response.Content?["application/json"] ?? throw new InvalidOperationException("Missing response content.");
         var schemaReference = mediaType.Schema as OpenApiSchemaReference;
 
         await Assert.That(schemaReference).IsNotNull();
@@ -2875,9 +2904,9 @@ public sealed class OpenApiFixerTests : HostedUnitTest
         await Assert.That(document.Components.Schemas.ContainsKey("ActionsListRepoSecrets_200")).IsFalse();
 
         IOpenApiPathItem pathItem = document.Paths["/repos/{owner}/{repo}/actions/secrets"]!;
-        OpenApiOperation operation = pathItem.Operations[HttpMethod.Get]!;
-        IOpenApiResponse response = operation.Responses["200"]!;
-        IOpenApiMediaType mediaType = response.Content["application/json"]!;
+        OpenApiOperation operation = pathItem.Operations?[HttpMethod.Get] ?? throw new InvalidOperationException("Missing operations.");
+        IOpenApiResponse response = operation.Responses?["200"] ?? throw new InvalidOperationException("Missing responses.");
+        IOpenApiMediaType mediaType = response.Content?["application/json"] ?? throw new InvalidOperationException("Missing response content.");
         var schemaReference = mediaType.Schema as OpenApiSchemaReference;
 
         await Assert.That(schemaReference).IsNotNull();
@@ -2953,9 +2982,9 @@ public sealed class OpenApiFixerTests : HostedUnitTest
         await Assert.That(document.Components.Schemas.ContainsKey("ActionsListRepoSecrets200")).IsFalse();
 
         IOpenApiPathItem pathItem = document.Paths["/repos/{owner}/{repo}/actions/secrets"]!;
-        OpenApiOperation operation = pathItem.Operations[HttpMethod.Get]!;
-        IOpenApiResponse response = operation.Responses["200"]!;
-        IOpenApiMediaType mediaType = response.Content["application/json"]!;
+        OpenApiOperation operation = pathItem.Operations?[HttpMethod.Get] ?? throw new InvalidOperationException("Missing operations.");
+        IOpenApiResponse response = operation.Responses?["200"] ?? throw new InvalidOperationException("Missing responses.");
+        IOpenApiMediaType mediaType = response.Content?["application/json"] ?? throw new InvalidOperationException("Missing response content.");
         var inlineSchema = mediaType.Schema as OpenApiSchema;
 
         await Assert.That(inlineSchema).IsNotNull();
@@ -3456,8 +3485,8 @@ public sealed class OpenApiFixerTests : HostedUnitTest
         await Assert.That(document.Components.Schemas.ContainsKey("CreateWidgetapplicationJsonBody")).IsTrue();
 
         IOpenApiPathItem pathItem = document.Paths["/widgets"]!;
-        OpenApiOperation operation = pathItem.Operations[HttpMethod.Post]!;
-        IOpenApiMediaType mediaType = operation.RequestBody!.Content["application/json"];
+        OpenApiOperation operation = pathItem.Operations?[HttpMethod.Post] ?? throw new InvalidOperationException("Missing operations.");
+        IOpenApiMediaType mediaType = operation.RequestBody?.Content?["application/json"] ?? throw new InvalidOperationException("Missing request content.");
         var schemaReference = mediaType.Schema as OpenApiSchemaReference;
 
         await Assert.That(schemaReference).IsNotNull();

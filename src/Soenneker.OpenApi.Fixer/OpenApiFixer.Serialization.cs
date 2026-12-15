@@ -24,6 +24,11 @@ public sealed partial class OpenApiFixer
             // OpenAPI.NET retains unsupported JSON Schema keywords but serializes its
             // storage dictionary as a keyword. Put those original keywords back in place.
             bool changed = false;
+            if (schema.Remove(SchemaExamples.LegacyKey, out JsonNode? example))
+            {
+                schema["example"] = example;
+                changed = true;
+            }
             if (schema["x-client-original-nullable"]?.BooleanOrNull() == true)
             {
                 schema["nullable"] = true;
@@ -107,7 +112,8 @@ public sealed partial class OpenApiFixer
         IOpenApiSchema? s = media.Schema;
         bool schemaEmpty = s == null || (s.Type == null && (s.Properties == null || !s.Properties.Any()) && s.Items == null &&
                                          (s.AllOf == null || !s.AllOf.Any()) && (s.AnyOf == null || !s.AnyOf.Any()) && (s.OneOf == null || !s.OneOf.Any()));
-        bool hasExample = s?.Example != null || (media.Examples?.Any() == true);
+        bool hasExample = s?.Examples is { Count: > 0 } || s?.Extensions?.ContainsKey(SchemaExamples.LegacyKey) == true ||
+                          media.Example != null || media.Examples is { Count: > 0 };
         return schemaEmpty && !hasExample;
     }
 

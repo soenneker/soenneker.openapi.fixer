@@ -335,7 +335,7 @@ public sealed partial class OpenApiFixer
             else
                 target.UniqueItems ??= source.UniqueItems;
             target.Default ??= source.Default;
-            target.Example ??= source.Example;
+            SchemaExamples.Merge(target, source);
             target.Title ??= source.Title;
             target.Description ??= source.Description;
             target.Deprecated = target.Deprecated || source.Deprecated;
@@ -378,7 +378,7 @@ public sealed partial class OpenApiFixer
                 MaxItems = source.MaxItems,
                 UniqueItems = source.UniqueItems,
                 Default = source.Default,
-                Example = source.Example,
+                Examples = source.Examples is { } examples ? [.. examples] : null,
                 Title = source.Title,
                 Description = source.Description,
                 Deprecated = source.Deprecated,
@@ -410,7 +410,7 @@ public sealed partial class OpenApiFixer
             target.Enum = source.Enum;
             target.Items = source.Items;
             target.Default = source.Default;
-            target.Example = source.Example;
+            target.Examples = source.Examples is { } examples ? [.. examples] : null;
             target.Title = source.Title;
             target.Description = source.Description;
             target.Deprecated = source.Deprecated;

@@ -10,7 +10,7 @@ namespace Soenneker.OpenApi.Fixer;
 
 public sealed partial class OpenApiFixer
 {
-    private async ValueTask<string> BundleLocalSchemaReferences(string json, string sourcePath, CancellationToken cancellationToken)
+    private async ValueTask<string> PrepareSchemasForReader(string json, string sourcePath, CancellationToken cancellationToken)
     {
         if (JsonNode.Parse(json) is not JsonObject root)
             return json;
@@ -28,6 +28,13 @@ public sealed partial class OpenApiFixer
             var references = new List<(JsonObject Owner, string Key, string Reference)>();
             OpenApiJsonSchemaWalker.Visit(entry.Document, (schema, _) =>
             {
+                // Carry the singular annotation through metadata merges independently of JSON Schema's examples array.
+                if (schema["example"] is JsonNode example)
+                {
+                    schema.Remove("example");
+                    schema[SchemaExamples.LegacyKey] = example;
+                    changed = true;
+                }
                 if (schema["$ref"] is JsonValue value && value.TryGetValue(out string? reference))
                     references.Add((schema, "$ref", reference));
                 if (schema["discriminator"]?["mapping"] is JsonObject mapping)

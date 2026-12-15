@@ -949,7 +949,7 @@ public sealed partial class OpenApiFixer
         string raw = await _fileUtil.Read(path, log: false, cancellationToken: cancellationToken);
 
         raw = _preprocessingFixer.Fix(raw, options);
-        raw = await BundleLocalSchemaReferences(raw, Path.GetFullPath(path), cancellationToken);
+        raw = await PrepareSchemasForReader(raw, Path.GetFullPath(path), cancellationToken);
         raw = ApplySchemaTypeOverrides(raw, options);
 
         return await _memoryStreamUtil.Get(raw, cancellationToken).NoSync();

@@ -16,7 +16,6 @@ public sealed partial class OpenApiFixer
 
     private static bool ProjectTaggedObjectUnionsCore(JsonNode root)
     {
-        HashSet<string>? knownNames = null;
         if (root["components"]?["schemas"] is not JsonObject schemas) return false;
         var owned = new HashSet<string>(StringComparer.Ordinal);
         var modelNames = new HashSet<string>(schemas.Select(p => p.Key), StringComparer.OrdinalIgnoreCase);

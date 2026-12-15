@@ -253,7 +253,7 @@ public sealed partial class OpenApiFixer
         target.Title ??= source.Title;
         target.Description ??= source.Description;
         target.Default ??= source.Default;
-        target.Example ??= source.Example;
+        SchemaExamples.Merge(target, source);
         target.Xml ??= source.Xml;
         target.ExternalDocs ??= source.ExternalDocs;
         target.Deprecated = target.Deprecated || source.Deprecated;
@@ -487,7 +487,7 @@ public sealed partial class OpenApiFixer
     {
         target.Description = source.Description;
         target.Default = source.Default;
-        target.Example = source.Example;
+        target.Examples = source.Examples is { } examples ? [.. examples] : null;
         target.Deprecated = source.Deprecated;
         target.ReadOnly = source.ReadOnly;
         target.WriteOnly = source.WriteOnly;

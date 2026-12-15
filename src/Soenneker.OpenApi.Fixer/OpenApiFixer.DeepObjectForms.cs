@@ -58,7 +58,7 @@ public sealed partial class OpenApiFixer
                         if (parentRequired)
                         {
                             for (int i = required!.Count - 1; i >= 0; i--) if (required[i]?.ToString() == name) required.RemoveAt(i);
-                            foreach (string child in childRequired) required.Add(JsonValue.Create(name + "[" + child + "]"));
+                            foreach (string child in childRequired) required.Add((JsonNode)$"{name}[{child}]");
                         }
                         encoding.Remove(name);
                         updated = true;
