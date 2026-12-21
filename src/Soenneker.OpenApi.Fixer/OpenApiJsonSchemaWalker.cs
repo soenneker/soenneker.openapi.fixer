@@ -8,13 +8,34 @@ namespace Soenneker.OpenApi.Fixer;
 // a property named "example", "type", or "x-value" is still a schema, not a keyword or extension.
 internal static class OpenApiJsonSchemaWalker
 {
+    [ThreadStatic]
+    private static Stack<(JsonObject Node, string? Name, string Kind)>? _spare;
+
     internal static bool Visit(JsonNode root, Func<JsonObject, string?, bool> visitor, Func<JsonObject, bool>? contentVisitor = null,
-        bool normalizeBooleanSchemas = false, Func<JsonObject, string?, bool>? responseVisitor = null)
+        bool normalizeBooleanSchemas = false, Func<JsonObject, string?, bool>? responseVisitor = null, bool deriveNames = false)
     {
         if (root is not JsonObject document)
             return false;
 
-        var pending = new Stack<(JsonObject Node, string? Name, string Kind)>();
+        // A visitor may recurse. Give nested visits their own stack and cap retained storage.
+        var pending = _spare ?? new Stack<(JsonObject Node, string? Name, string Kind)>();
+        _spare = null;
+        try
+        {
+            return Traverse(document, visitor, contentVisitor, normalizeBooleanSchemas, responseVisitor, deriveNames, pending);
+        }
+        finally
+        {
+            pending.Clear();
+            if (pending.Capacity <= 4096)
+                _spare = pending;
+        }
+    }
+
+    private static bool Traverse(JsonObject document, Func<JsonObject, string?, bool> visitor, Func<JsonObject, bool>? contentVisitor,
+        bool normalizeBooleanSchemas, Func<JsonObject, string?, bool>? responseVisitor, bool deriveNames,
+        Stack<(JsonObject Node, string? Name, string Kind)> pending)
+    {
         bool changed = false;
         bool swagger = document.ContainsKey("swagger");
 
@@ -26,13 +47,14 @@ internal static class OpenApiJsonSchemaWalker
 
         if (document["components"] is JsonObject components)
         {
-            foreach ((string key, string kind) in new[]
-                     {
-                         ("schemas", "schema"), ("parameters", "parameter"), ("headers", "parameter"),
-                         ("responses", "componentResponse"), ("requestBodies", "body"), ("callbacks", "callback"),
-                         ("pathItems", "path"), ("mediaTypes", "media")
-                     })
-                AddMap(components[key], kind);
+            AddMap(components["schemas"], "schema");
+            AddMap(components["parameters"], "parameter");
+            AddMap(components["headers"], "parameter");
+            AddMap(components["responses"], "componentResponse");
+            AddMap(components["requestBodies"], "body");
+            AddMap(components["callbacks"], "callback");
+            AddMap(components["pathItems"], "path");
+            AddMap(components["mediaTypes"], "media");
         }
 
         while (pending.TryPop(out var entry))
@@ -46,9 +68,12 @@ internal static class OpenApiJsonSchemaWalker
                     break;
                 case "path":
                     AddArray(node["parameters"], "parameter");
-                    foreach ((string method, JsonNode? operation) in node)
+                    for (int i = 0; i < node.Count; i++)
+                    {
+                        (string method, JsonNode? operation) = node.GetAt(i);
                         if (IsOperation(method))
                             Add(operation, "operation", name);
+                    }
                     AddMap(node["additionalOperations"], "operation");
                     break;
                 case "operation":
@@ -58,9 +83,12 @@ internal static class OpenApiJsonSchemaWalker
                     AddMap(node["callbacks"], "callback");
                     break;
                 case "callback":
-                    foreach ((string expression, JsonNode? path) in node)
+                    for (int i = 0; i < node.Count; i++)
+                    {
+                        (string expression, JsonNode? path) = node.GetAt(i);
                         if (expression != "$ref" && !expression.StartsWith("x-", StringComparison.Ordinal))
                             Add(path, "path", name);
+                    }
                     break;
                 case "parameter":
                     name = node["name"] is JsonValue value && value.TryGetValue(out string? parameterName) ? parameterName : name;
@@ -166,13 +194,13 @@ internal static class OpenApiJsonSchemaWalker
                         AddArray(child, "schema", name);
                         break;
                     case "items":
-                        Add(child, "schema", $"{name ?? "Item"}Item");
+                        Add(child, "schema", deriveNames ? $"{name ?? "Item"}Item" : null);
                         AddArray(child, "schema", name);
                         break;
                     case "additionalProperties":
                         // This keyword already has native boolean support in the reader.
                         if (child is JsonObject)
-                            Add(child, "schema", $"{name ?? "AdditionalProperty"}AdditionalProperty");
+                            Add(child, "schema", deriveNames ? $"{name ?? "AdditionalProperty"}AdditionalProperty" : null);
                         break;
                     case "additionalItems":
                     case "unevaluatedItems":

@@ -11,13 +11,13 @@ public sealed partial class OpenApiFixer
     private static bool FlattenFixedDeepObjectForms(JsonNode root)
     {
         bool changed = false;
-        foreach (string section in new[] { "paths", "webhooks" })
+        foreach (string section in PathSections)
         {
             if (root[section] is not JsonObject paths) continue;
             foreach (JsonNode? path in paths.Select(p => p.Value).ToArray())
             {
                 if (path is not JsonObject item) continue;
-                foreach (string verb in new[] { "get", "put", "post", "delete", "options", "head", "patch", "trace" })
+                foreach (string verb in HttpVerbs)
                 {
                     if (item[verb] is not JsonObject operation || ResolveFormNode(root, operation["requestBody"]) is not JsonObject originalBody) continue;
                     var body = (JsonObject)originalBody.DeepClone();

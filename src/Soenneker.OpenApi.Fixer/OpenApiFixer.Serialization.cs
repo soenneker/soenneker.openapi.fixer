@@ -162,8 +162,7 @@ public sealed partial class OpenApiFixer
     private async ValueTask ReadAndValidateOpenApi(string filePath, CancellationToken cancellationToken)
     {
         // Validate exactly the bytes that will replace the target, without repairing a different copy.
-        string json = await _fileUtil.Read(filePath, log: false, cancellationToken: cancellationToken);
-        await using MemoryStream stream = await _memoryStreamUtil.Get(json, cancellationToken).NoSync();
+        await using FileStream stream = _fileUtil.OpenRead(filePath, log: false);
 
         var reader = new OpenApiJsonReader(); // force JSON
         ReadResult read = await reader.ReadAsync(stream, new Uri(Path.GetFullPath(filePath)), // base URI for relative $refs
@@ -256,6 +255,9 @@ public sealed partial class OpenApiFixer
 
     private static string FixJsonBooleanValues(string json)
     {
+        if (!json.Contains("True", StringComparison.Ordinal) && !json.Contains("False", StringComparison.Ordinal))
+            return json;
+
         StringBuilder? builder = null;
         bool inString = false;
         bool escaped = false;
@@ -332,7 +334,7 @@ public sealed partial class OpenApiFixer
         if (root is null)
             return json;
 
-        return NormalizeKiotaIncompatibleMultiTypesCore(root) ? root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) : json;
+        return NormalizeKiotaIncompatibleMultiTypesCore(root) ? root.ToJsonString(OpenApiOutputContext.Default.Options) : json;
     }
 
     private bool NormalizeKiotaIncompatibleMultiTypesCore(JsonNode root)

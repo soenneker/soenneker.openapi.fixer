@@ -1,5 +1,4 @@
 using System.Linq;
-using System.Text.Json;
 using System.Text.Json.Nodes;
 
 namespace Soenneker.OpenApi.Fixer;
@@ -9,7 +8,7 @@ public sealed partial class OpenApiFixer
     private static string NormalizeExplicitFormMediaTypes(string json)
     {
         JsonNode root = JsonNode.Parse(json)!;
-        return NormalizeExplicitFormMediaTypesCore(root) ? root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) : json;
+        return NormalizeExplicitFormMediaTypesCore(root) ? root.ToJsonString(OpenApiOutputContext.Default.Options) : json;
     }
 
     private static bool NormalizeExplicitFormMediaTypesCore(JsonNode root)
@@ -29,7 +28,7 @@ public sealed partial class OpenApiFixer
         }
         if (root["components"]?["requestBodies"] is JsonObject bodies)
             foreach (JsonNode? body in bodies.Select(p => p.Value)) VisitBody(body);
-        foreach (string section in new[] { "paths", "webhooks" })
+        foreach (string section in PathSections)
             if (root[section] is JsonObject paths)
                 foreach (JsonObject item in paths.Select(p => p.Value).OfType<JsonObject>())
                     foreach (JsonObject operation in item.Select(p => p.Value).OfType<JsonObject>()) VisitBody(operation["requestBody"]);

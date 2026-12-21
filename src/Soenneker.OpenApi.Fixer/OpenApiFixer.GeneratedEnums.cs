@@ -84,12 +84,12 @@ public sealed partial class OpenApiFixer
         if (root is null)
             return json;
 
-        return InjectKiotaEnumValueNamesCore(root) ? root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) : json;
+        return InjectKiotaEnumValueNamesCore(root) ? root.ToJsonString(OpenApiOutputContext.Default.Options) : json;
     }
 
     private bool InjectKiotaEnumValueNamesCore(JsonNode root)
     {
-        bool changed = OpenApiJsonSchemaWalker.Visit(root, TryInjectKiotaEnumValueNames);
+        bool changed = OpenApiJsonSchemaWalker.Visit(root, TryInjectKiotaEnumValueNames, deriveNames: true);
 
         return changed;
     }

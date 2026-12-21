@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Text.Json;
 using System.Text.Json.Nodes;
 
 namespace Soenneker.OpenApi.Fixer;
@@ -11,7 +10,7 @@ public sealed partial class OpenApiFixer
     private static string NormalizeClientSchemaCleanup(string json, OpenApiFixerOptions options)
     {
         JsonNode root = JsonNode.Parse(json)!;
-        return NormalizeClientSchemaCleanupCore(root, options) ? root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) : json;
+        return NormalizeClientSchemaCleanupCore(root, options) ? root.ToJsonString(OpenApiOutputContext.Default.Options) : json;
     }
 
     private static bool NormalizeClientSchemaCleanupCore(JsonNode root, OpenApiFixerOptions options)
@@ -65,8 +64,12 @@ public sealed partial class OpenApiFixer
                 hasAnchorReference = true;
                 return;
             }
-            string key = reference.StartsWith(prefix, StringComparison.Ordinal)
-                ? reference[prefix.Length..].Split('/')[0].Replace("~1", "/").Replace("~0", "~") : reference;
+            string key = reference;
+            if (reference.StartsWith(prefix, StringComparison.Ordinal))
+            {
+                int slash = reference.IndexOf('/', prefix.Length);
+                key = reference[prefix.Length..(slash < 0 ? reference.Length : slash)].Replace("~1", "/").Replace("~0", "~");
+            }
             if (schemas[key] is JsonNode schema && used.Add(key)) pending.Enqueue(schema);
         }
         void Visit(JsonNode? node)
@@ -74,7 +77,7 @@ public sealed partial class OpenApiFixer
             if (ReferenceEquals(node, schemas)) return;
             if (node is JsonObject obj)
             {
-                foreach (string keyword in new[] { "$ref", "$dynamicRef", "$recursiveRef" })
+                foreach (string keyword in ReferenceKeywords)
                     if (obj[keyword] is JsonValue reference && reference.TryGetValue(out string? id)) Reference(id);
                 if (obj["discriminator"] is JsonObject discriminator && discriminator["mapping"] is JsonObject mapping)
                     foreach (JsonValue value in mapping.Select(p => p.Value).OfType<JsonValue>())

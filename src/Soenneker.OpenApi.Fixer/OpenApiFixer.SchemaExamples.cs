@@ -11,7 +11,7 @@ public sealed partial class OpenApiFixer
     private static string ReconcileSchemaExamples(string json)
     {
         JsonNode root = JsonNode.Parse(json)!;
-        return ReconcileSchemaExamplesCore(root) ? root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) : json;
+        return ReconcileSchemaExamplesCore(root) ? root.ToJsonString(OpenApiOutputContext.Default.Options) : json;
     }
 
     private static bool ReconcileSchemaExamplesCore(JsonNode root)
@@ -47,7 +47,7 @@ public sealed partial class OpenApiFixer
                 };
                 if (!shape && !(value == null && schema["nullable"]?.BooleanOrNull() == true)) return false;
             }
-            foreach (string key in new[] { "oneOf", "anyOf" })
+            foreach (string key in OneOfFirst)
                 if (schema[key] is JsonArray branches && !branches.Any(b => Resolve(b) is JsonObject child && Matches(child, value, depth + 1))) return false;
             if (schema["allOf"] is JsonArray all && !all.All(b => Resolve(b) is JsonObject child && Matches(child, value, depth + 1))) return false;
             if (value is JsonObject data)
@@ -83,7 +83,7 @@ public sealed partial class OpenApiFixer
                     if (Resolve(fields[key]) is JsonObject field) Observe(field, value, depth + 1);
             if (sample is JsonArray array && Resolve(schema["items"]) is JsonObject item)
                 foreach (JsonNode? value in array) Observe(item, value, depth + 1);
-            foreach (string keyword in new[] { "allOf", "anyOf", "oneOf" })
+            foreach (string keyword in SchemaCompositions)
                 if (schema[keyword] is JsonArray branches)
                     foreach (JsonNode? branch in branches)
                         if (Resolve(branch) is JsonObject target && Matches(target, sample)) Observe(target, sample, depth + 1);
@@ -148,7 +148,7 @@ public sealed partial class OpenApiFixer
             schema["example"] = replacement;
             schema["x-client-example-repair"] = repair;
             return true;
-        });
+        }, deriveNames: true);
         return changed || formatChanged;
     }
 }

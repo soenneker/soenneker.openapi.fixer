@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Text.Json;
 using System.Text.Json.Nodes;
 
 namespace Soenneker.OpenApi.Fixer;
@@ -11,7 +10,7 @@ public sealed partial class OpenApiFixer
     private static string ProjectComplexFormRequests(string json)
     {
         JsonNode root = JsonNode.Parse(json)!;
-        return ProjectComplexFormRequestsCore(root) ? root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) : json;
+        return ProjectComplexFormRequestsCore(root) ? root.ToJsonString(OpenApiOutputContext.Default.Options) : json;
     }
 
     private static bool ProjectComplexFormRequestsCore(JsonNode root)
@@ -24,18 +23,18 @@ public sealed partial class OpenApiFixer
             try
             {
                 if (schema["type"]?.StringOrNull() == "object") return true;
-                foreach (string keyword in new[] { "oneOf", "anyOf" })
+                foreach (string keyword in OneOfFirst)
                     if (schema[keyword] is JsonArray { Count: > 0 } alternatives)
                         return alternatives.All(branch => ObjectForm(branch, active));
                 return schema["allOf"] is JsonArray { Count: > 0 } all && all.Any(branch => ObjectForm(branch, active));
             }
             finally { active.Remove(schema); }
         }
-        foreach (string section in new[] { "paths", "webhooks" })
+        foreach (string section in PathSections)
         {
             if (root[section] is not JsonObject paths) continue;
             foreach (JsonObject item in paths.Select(p => p.Value).OfType<JsonObject>())
-                foreach (string verb in new[] { "post", "put", "patch", "delete", "get", "head", "options", "trace" })
+                foreach (string verb in FormVerbs)
                 {
                     if (item[verb] is not JsonObject operation || ResolveFormNode(root, operation["requestBody"]) is not JsonObject body ||
                         body["content"] is not JsonObject content ||

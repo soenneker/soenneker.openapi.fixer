@@ -1,6 +1,5 @@
 using System;
 using System.Linq;
-using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 
@@ -11,7 +10,7 @@ public sealed partial class OpenApiFixer
     private static string CorrectKnownProviderOperations(string json)
     {
         JsonNode root = JsonNode.Parse(json)!;
-        return CorrectKnownProviderOperationsCore(root) ? root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) : json;
+        return CorrectKnownProviderOperationsCore(root) ? root.ToJsonString(OpenApiOutputContext.Default.Options) : json;
     }
 
     private static bool CorrectKnownProviderOperationsCore(JsonNode root)

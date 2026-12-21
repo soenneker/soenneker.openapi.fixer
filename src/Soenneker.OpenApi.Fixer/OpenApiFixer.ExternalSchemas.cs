@@ -10,9 +10,9 @@ namespace Soenneker.OpenApi.Fixer;
 
 public sealed partial class OpenApiFixer
 {
-    private async ValueTask<string> PrepareSchemasForReader(string json, string sourcePath, CancellationToken cancellationToken)
+    private async ValueTask<string> PrepareSchemasForReader(string json, JsonNode? parsed, string sourcePath, CancellationToken cancellationToken)
     {
-        if (JsonNode.Parse(json) is not JsonObject root)
+        if ((parsed ?? JsonNode.Parse(json)) is not JsonObject root)
             return json;
 
         StringComparer pathComparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;

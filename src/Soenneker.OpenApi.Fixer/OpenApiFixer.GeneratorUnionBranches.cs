@@ -1,7 +1,6 @@
 using System;
 using System.Linq;
 using System.Collections.Generic;
-using System.Text.Json;
 using System.Text.Json.Nodes;
 
 namespace Soenneker.OpenApi.Fixer;
@@ -11,7 +10,7 @@ public sealed partial class OpenApiFixer
     private static string PreserveGeneratorUnionBranches(string json)
     {
         JsonNode root = JsonNode.Parse(json)!;
-        return PreserveGeneratorUnionBranchesCore(root) ? root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) : json;
+        return PreserveGeneratorUnionBranchesCore(root) ? root.ToJsonString(OpenApiOutputContext.Default.Options) : json;
     }
 
     private static bool PreserveGeneratorUnionBranchesCore(JsonNode root)
@@ -165,7 +164,7 @@ public sealed partial class OpenApiFixer
                 }
             }
             return updated;
-        });
+        }, deriveNames: true);
         return changed;
     }
 }

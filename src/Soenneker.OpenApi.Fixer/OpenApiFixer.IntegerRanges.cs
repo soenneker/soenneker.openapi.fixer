@@ -1,6 +1,5 @@
 using System;
 using System.Linq;
-using System.Text.Json;
 using System.Text.Json.Nodes;
 
 namespace Soenneker.OpenApi.Fixer;
@@ -10,7 +9,7 @@ public sealed partial class OpenApiFixer
     private static string NormalizeIntegerRanges(string json)
     {
         JsonNode root = JsonNode.Parse(json)!;
-        return NormalizeIntegerRangesCore(root) ? root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) : json;
+        return NormalizeIntegerRangesCore(root) ? root.ToJsonString(OpenApiOutputContext.Default.Options) : json;
     }
 
     private static bool NormalizeIntegerRangesCore(JsonNode root)

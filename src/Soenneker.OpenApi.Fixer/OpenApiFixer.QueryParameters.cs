@@ -1,6 +1,5 @@
 using System;
 using System.Linq;
-using System.Text.Json;
 using System.Text.Json.Nodes;
 
 namespace Soenneker.OpenApi.Fixer;
@@ -10,19 +9,19 @@ public sealed partial class OpenApiFixer
     private static string NormalizeKiotaQueryParameters(string json)
     {
         JsonNode root = JsonNode.Parse(json)!;
-        return NormalizeKiotaQueryParametersCore(root) ? root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) : json;
+        return NormalizeKiotaQueryParametersCore(root) ? root.ToJsonString(OpenApiOutputContext.Default.Options) : json;
     }
 
     private static bool NormalizeKiotaQueryParametersCore(JsonNode root)
     {
         bool changed = false;
-        foreach (string section in new[] { "paths", "webhooks" })
+        foreach (string section in PathSections)
         {
             if (root[section] is not JsonObject paths) continue;
             foreach (JsonObject path in paths.Select(p => p.Value).OfType<JsonObject>())
             {
                 NormalizeParameters(path["parameters"] as JsonArray);
-                foreach (string verb in new[] { "get", "put", "post", "delete", "options", "head", "patch", "trace" })
+                foreach (string verb in HttpVerbs)
                 {
                     if (path[verb] is not JsonObject operation) continue;
                     NormalizeParameters(operation["parameters"] as JsonArray);

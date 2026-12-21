@@ -15,6 +15,11 @@ namespace Soenneker.OpenApi.Fixer.Fixers;
 
 public sealed partial class OpenApiPreprocessingFixer : IOpenApiPreprocessingFixer
 {
+    private static readonly string[] ParameterFlags = ["required", "deprecated", "explode", "allowEmptyValue", "allowReserved"];
+    private static readonly string[] CompositionKeys = ["allOf", "anyOf", "oneOf"];
+    private static readonly string[] NumericConstraints = ["minimum", "maximum", "multipleOf", "exclusiveMinimum", "exclusiveMaximum"];
+    private static readonly string[] SizeConstraints = ["minLength", "maxLength", "minItems", "maxItems", "minProperties", "maxProperties", "minContains", "maxContains"];
+    private static readonly string[] CompositionAllOfFirst = ["allOf", "oneOf", "anyOf"];
     private const string Redacted = "[REDACTED]";
 
     private static readonly (string Token, string Canonical)[] LooseJsonLiterals =
@@ -44,8 +49,11 @@ public sealed partial class OpenApiPreprocessingFixer : IOpenApiPreprocessingFix
         _logger = logger;
     }
 
-    public string Fix(string json, OpenApiFixerOptions? options = null)
+    public string Fix(string json, OpenApiFixerOptions? options = null) => Fix(json, options, out _);
+
+    internal string Fix(string json, OpenApiFixerOptions? options, out JsonNode? parsed)
     {
+        parsed = null;
         using IDisposable? loggingScope = OpenApiFixerLogging.BeginIfNeeded(options?.VerboseLogging ?? false);
         if (string.IsNullOrWhiteSpace(json))
             return json;
@@ -106,7 +114,13 @@ public sealed partial class OpenApiPreprocessingFixer : IOpenApiPreprocessingFix
         if (options?.RedactCredentialLikeValues == true)
             changed |= RedactCredentialLikeContent(root, null);
 
-        return changed ? root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) : json;
+        // Reuse the parsed tree only when the original text is already canonical.
+        // Reparse changed output to retain the JSON value types seen by subsequent passes.
+        if (changed)
+            return root.ToJsonString(OpenApiOutputContext.Default.Options);
+
+        parsed = root;
+        return json;
     }
 
     private static bool NormalizeMediaTypeKeys(JsonObject content)
@@ -329,7 +343,7 @@ public sealed partial class OpenApiPreprocessingFixer : IOpenApiPreprocessingFix
         if (node is not JsonObject parameter)
             return false;
         bool changed = NormalizePathParameterRequirement(parameter);
-        foreach (string key in new[] { "required", "deprecated", "explode", "allowEmptyValue", "allowReserved" })
+        foreach (string key in ParameterFlags)
             changed |= TryCoerceBooleanField(parameter, key);
         return changed;
     }
@@ -362,7 +376,7 @@ public sealed partial class OpenApiPreprocessingFixer : IOpenApiPreprocessingFix
         if (obj["type"]?.StringOrNull() == "string" && obj["format"]?.StringOrNull() == "string")
             changed |= obj.Remove("format");
 
-        foreach (string key in new[] { "allOf", "anyOf", "oneOf" })
+        foreach (string key in CompositionKeys)
         {
             if (obj[key] is not JsonObject branch)
                 continue;
@@ -416,13 +430,13 @@ public sealed partial class OpenApiPreprocessingFixer : IOpenApiPreprocessingFix
             changed = true;
         }
 
-        foreach (string key in new[] { "minimum", "maximum", "multipleOf", "exclusiveMinimum", "exclusiveMaximum" })
+        foreach (string key in NumericConstraints)
         {
             if (key is "exclusiveMinimum" or "exclusiveMaximum" && !normalizeLegacyNullable)
                 continue;
             changed |= TryCoerceNumericField(obj, key, integerOnly: false);
         }
-        foreach (string key in new[] { "minLength", "maxLength", "minItems", "maxItems", "minProperties", "maxProperties", "minContains", "maxContains" })
+        foreach (string key in SizeConstraints)
             changed |= TryCoerceNumericField(obj, key, integerOnly: true);
 
         changed |= TryCoerceBooleanField(obj, "nullable");

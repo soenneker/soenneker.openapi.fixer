@@ -34,7 +34,7 @@ public sealed partial class OpenApiFixer
         foreach ((string route, JsonNode? item) in paths)
         {
             if (ResolveFormNode(document, item) is not JsonObject pathItem) continue;
-            foreach (string method in new[] { "get", "put", "post", "delete", "options", "head", "patch", "trace" })
+            foreach (string method in HttpVerbs)
             {
                 if (pathItem[method] is not JsonObject operation) continue;
                 JsonObject? body = ResolveFormNode(document, operation["requestBody"]);

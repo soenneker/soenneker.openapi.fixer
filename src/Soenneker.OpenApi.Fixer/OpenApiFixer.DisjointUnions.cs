@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Text.Json;
 using System.Text.Json.Nodes;
 
 namespace Soenneker.OpenApi.Fixer;
@@ -10,7 +9,7 @@ public sealed partial class OpenApiFixer
     private static string NormalizeDisjointObjectArrayUnions(string json)
     {
         JsonNode root = JsonNode.Parse(json)!;
-        return NormalizeDisjointObjectArrayUnionsCore(root) ? root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) : json;
+        return NormalizeDisjointObjectArrayUnionsCore(root) ? root.ToJsonString(OpenApiOutputContext.Default.Options) : json;
     }
 
     private static bool NormalizeDisjointObjectArrayUnionsCore(JsonNode root)

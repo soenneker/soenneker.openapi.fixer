@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Text.Json;
 using System.Text.Json.Nodes;
 
 namespace Soenneker.OpenApi.Fixer;
@@ -11,7 +10,7 @@ public sealed partial class OpenApiFixer
     private static string ShareEquivalentUnionReferences(string json)
     {
         JsonNode root = JsonNode.Parse(json)!;
-        return ShareEquivalentUnionReferencesCore(root) ? root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) : json;
+        return ShareEquivalentUnionReferencesCore(root) ? root.ToJsonString(OpenApiOutputContext.Default.Options) : json;
     }
 
     private static bool ShareEquivalentUnionReferencesCore(JsonNode root)

@@ -133,7 +133,7 @@ public sealed partial class OpenApiPreprocessingFixer
             if (sample is JsonArray array && schema["items"] is JsonObject items)
                 foreach (JsonNode? item in array)
                     changed |= WidenExampleIntegers(document, items, item, active, depth + 1);
-            foreach (string keyword in new[] { "allOf", "anyOf", "oneOf" })
+            foreach (string keyword in CompositionKeys)
                 if (schema[keyword] is JsonArray branches)
                     foreach (JsonObject branch in branches.OfType<JsonObject>())
                         changed |= WidenExampleIntegers(document, branch, sample, active, depth + 1);

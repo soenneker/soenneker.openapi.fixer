@@ -18,7 +18,7 @@ internal static class OpenApiJsonCompositionNormalizer
     internal static string Normalize(string json)
     {
         JsonNode root = JsonNode.Parse(json)!;
-        return NormalizeCore(root) ? root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) : json;
+        return NormalizeCore(root) ? root.ToJsonString(OpenApiOutputContext.Default.Options) : json;
     }
 
     internal static bool NormalizeCore(JsonNode root)
@@ -49,28 +49,80 @@ internal static class OpenApiJsonCompositionNormalizer
         var completed = new HashSet<JsonObject>(ReferenceEqualityComparer.Instance);
         bool changed = false;
 
+        const string schemaPrefix = "#/components/schemas/";
+        HashSet<string>? referencePath = null;
+        Dictionary<JsonObject, bool>? recursive = null;
+        HashSet<JsonObject>? visited = null;
+        Stack<JsonNode>? pending = null;
+
+        JsonNode? Component(string id) =>
+            components?[id[schemaPrefix.Length..].Replace("~1", "/").Replace("~0", "~")];
+
+        // A component can already be complete when the walker reaches one of its children.
+        // Copying it into that child would keep adding the same composition to the walk.
+        bool IsRecursive(JsonObject target)
+        {
+            recursive ??= new Dictionary<JsonObject, bool>(ReferenceEqualityComparer.Instance);
+            if (recursive.TryGetValue(target, out bool result)) return result;
+
+            (visited ??= new HashSet<JsonObject>(ReferenceEqualityComparer.Instance)).Clear();
+            (pending ??= new Stack<JsonNode>()).Clear();
+            pending.Push(target);
+            while (pending.TryPop(out JsonNode? next))
+            {
+                if (next is JsonObject obj)
+                {
+                    if (!visited.Add(obj)) continue;
+                    if (obj["$ref"] is JsonValue value && value.TryGetValue(out string? id) &&
+                        id.StartsWith(schemaPrefix, StringComparison.Ordinal) && Component(id) is JsonObject referenced)
+                    {
+                        if (ReferenceEquals(referenced, target)) return recursive[target] = true;
+                        pending.Push(referenced);
+                    }
+
+                    for (int i = 0; i < obj.Count; i++)
+                    {
+                        JsonNode? child = obj.GetAt(i).Value;
+                        if (child is JsonObject or JsonArray) pending.Push(child);
+                    }
+                }
+                else if (next is JsonArray array)
+                {
+                    for (int i = 0; i < array.Count; i++)
+                        if (array[i] is JsonObject or JsonArray)
+                            pending.Push(array[i]!);
+                }
+            }
+
+            return recursive[target] = false;
+        }
+
         JsonObject? Resolve(JsonNode? node)
         {
-            HashSet<string>? refs = null;
+            // The reference chain is complete before Visit can recurse.
+            referencePath?.Clear();
             while (node is JsonObject reference && reference.Count == 1 && reference["$ref"] is JsonValue value)
             {
                 string id = value.GetValue<string>();
-                if (!id.StartsWith("#/components/schemas/", StringComparison.Ordinal) || !(refs ??= new HashSet<string>(StringComparer.Ordinal)).Add(id)) return null;
-                node = components?[id[21..].Replace("~1", "/").Replace("~0", "~")];
+                if (!id.StartsWith(schemaPrefix, StringComparison.Ordinal) || !(referencePath ??= new HashSet<string>(StringComparer.Ordinal)).Add(id)) return null;
+                node = Component(id);
             }
             if (node is not JsonObject result || active.Contains(result)) return null;
+            if (referencePath is { Count: > 0 } && IsRecursive(result)) return null;
             Visit(result);
             return result;
         }
 
         JsonSchemaType UnrestrictedTypes(JsonObject schema, HashSet<JsonObject>? seen = null)
         {
-            seen ??= new HashSet<JsonObject>(ReferenceEqualityComparer.Instance);
-            if (!seen.Add(schema)) return 0;
+            if (seen != null && !seen.Add(schema)) return 0;
             if (schema.All(p => Annotation(p.Key) || p.Key is "type" or "nullable" ||
                     (p.Key == "items" && p.Value is JsonObject { Count: 0 }))) return Types(schema);
             if (schema.All(p => Annotation(p.Key) || p.Key is "anyOf" or "type" or "nullable") && schema["anyOf"] is JsonArray union)
             {
+                if (seen == null)
+                    seen = new HashSet<JsonObject>(ReferenceEqualityComparer.Instance) { schema };
+
                 JsonSchemaType types = 0;
                 foreach (JsonNode? branch in union)
                     if (Resolve(branch) is JsonObject resolved) types |= UnrestrictedTypes(resolved, seen);
@@ -78,6 +130,9 @@ internal static class OpenApiJsonCompositionNormalizer
             }
             if (schema.All(p => Annotation(p.Key) || p.Key is "oneOf" or "type" or "nullable") && schema["oneOf"] is JsonArray exclusive)
             {
+                if (seen == null)
+                    seen = new HashSet<JsonObject>(ReferenceEqualityComparer.Instance) { schema };
+
                 JsonSchemaType types = 0;
                 JsonSchemaType overlap = 0;
                 foreach (JsonNode? branch in exclusive)
@@ -95,6 +150,9 @@ internal static class OpenApiJsonCompositionNormalizer
 
         JsonSchemaType AllowedTypes(JsonObject schema, HashSet<JsonObject>? seen = null)
         {
+            if (seen == null && schema["allOf"] is not JsonArray && schema["oneOf"] is not JsonArray && schema["anyOf"] is not JsonArray)
+                return EffectiveTypes(schema);
+
             seen ??= new HashSet<JsonObject>(ReferenceEqualityComparer.Instance);
             if (!seen.Add(schema)) return AllTypes;
             JsonSchemaType types = EffectiveTypes(schema);
@@ -129,17 +187,50 @@ internal static class OpenApiJsonCompositionNormalizer
             JsonSchemaType required = AllowedTypes(narrow);
             if (accepted != 0 && (required & ~accepted) == 0) return true;
             if (broad["anyOf"] is JsonArray union && broad.All(p => Annotation(p.Key) || p.Key is "anyOf" or "type" or "nullable") &&
-                (required & ~Types(broad)) == 0 && union.Any(b => Resolve(b) is JsonObject branch && Allows(branch, narrow, seen))) return true;
-            if (narrow["allOf"] is JsonArray intersection && intersection.Any(b => Resolve(b) is JsonObject branch && Allows(broad, branch, seen))) return true;
+                (required & ~Types(broad)) == 0)
+                foreach (JsonNode? item in union)
+                    if (Resolve(item) is JsonObject branch && Allows(branch, narrow, seen)) return true;
+            if (narrow["allOf"] is JsonArray intersection)
+                foreach (JsonNode? item in intersection)
+                    if (Resolve(item) is JsonObject branch && Allows(broad, branch, seen)) return true;
             return required != 0 && (required & ~(JsonSchemaType.Array | JsonSchemaType.Null)) == 0 &&
                 (required & ~Types(broad)) == 0 && broad.All(p => Annotation(p.Key) || p.Key is "type" or "nullable" or "items") &&
                 Resolve(broad["items"]) is JsonObject broadItems && Resolve(narrow["items"]) is JsonObject narrowItems &&
                 Allows(broadItems, narrowItems, seen);
         }
 
+        static JsonObject CopyConstraints(JsonObject schema)
+        {
+            var copy = new JsonObject(schema.Options);
+            foreach ((string key, JsonNode? value) in schema)
+                if (key != "allOf")
+                    copy.Add(key, value?.DeepClone());
+            return copy;
+        }
+
+        static void ReplaceContents(JsonObject schema, JsonObject replacement)
+        {
+            schema.Clear();
+            for (int i = 0; i < replacement.Count; i++)
+            {
+                (string key, JsonNode? value) = replacement.GetAt(i);
+                replacement.SetAt(i, null);
+                schema[key] = value;
+            }
+        }
+
         void Visit(JsonObject schema)
         {
-            if (completed.Contains(schema) || !active.Add(schema)) return;
+            if (schema["allOf"] is not JsonArray && schema["anyOf"] is not JsonArray &&
+                schema["oneOf"] is not JsonArray && schema["enum"] is not JsonArray)
+                return;
+
+            if (!completed.Contains(schema) && active.Add(schema))
+                NormalizeComposition(schema);
+        }
+
+        void NormalizeComposition(JsonObject schema)
+        {
             try
             {
                 foreach (string keyword in UnionKeywords)
@@ -150,8 +241,7 @@ internal static class OpenApiJsonCompositionNormalizer
                     if (target["type"]?.StringOrNull() == "string" && target["enum"] == null) singleReplacement["x-client-inline-scalar"] = true;
                     foreach ((string key, JsonNode? value) in schema)
                         if (Annotation(key)) singleReplacement[key] = value?.DeepClone();
-                    schema.Clear();
-                    foreach ((string key, JsonNode? value) in singleReplacement) schema[key] = value?.DeepClone();
+                    ReplaceContents(schema, singleReplacement);
                     changed = true;
                 }
                 if (schema["enum"] is JsonArray ownValues && !ownValues.Any(v => (ValueType(v) & Types(schema)) != 0))
@@ -207,10 +297,16 @@ internal static class OpenApiJsonCompositionNormalizer
                 }
 
                 if (schema["allOf"] is not JsonArray { Count: > 0 } allOf) return;
-                JsonObject?[] resolvedBranches = allOf.Select(Resolve).ToArray();
-                if (resolvedBranches.Any(b => b == null)) return;
-                List<JsonObject> branchesToMerge = resolvedBranches.Select(b => b!).ToList();
-                JsonSchemaType intersectionTypes = branchesToMerge.Aggregate(EffectiveTypes(schema), (mask, branch) => mask & AllowedTypes(branch));
+                var branchesToMerge = new List<JsonObject>(allOf.Count);
+                // Resolve every branch for its normalization side effects, even if another fails.
+                foreach (JsonNode? branch in allOf)
+                    if (Resolve(branch) is JsonObject resolved)
+                        branchesToMerge.Add(resolved);
+                if (branchesToMerge.Count != allOf.Count) return;
+
+                JsonSchemaType intersectionTypes = EffectiveTypes(schema);
+                foreach (JsonObject branch in branchesToMerge)
+                    intersectionTypes &= AllowedTypes(branch);
                 if (intersectionTypes == 0)
                 {
                     JsonObject shape = schema["properties"] is JsonObject ? schema.DeepClone().AsObject() :
@@ -218,8 +314,7 @@ internal static class OpenApiJsonCompositionNormalizer
                     foreach ((string key, JsonNode? value) in schema)
                         if (Annotation(key)) shape[key] = value?.DeepClone();
                     MakeImpossible(shape);
-                    schema.Clear();
-                    foreach ((string key, JsonNode? value) in shape) schema[key] = value?.DeepClone();
+                    ReplaceContents(schema, shape);
                     changed = true;
                     return;
                 }
@@ -305,29 +400,27 @@ internal static class OpenApiJsonCompositionNormalizer
                     if (allOf.Count == 0) { schema.Remove("allOf"); return; }
                 }
 
-                // A broad type alternative contributes no constraint when another branch already requires that type.
+                // Only allOf changes during this loop. Reuse the other constraints across comparisons.
+                JsonObject? ownConstraints = schema["type"] != null ? CopyConstraints(schema) : null;
                 for (int i = branchesToMerge.Count - 1; i >= 0; i--)
                 {
-                    JsonObject ownConstraints = schema.DeepClone().AsObject();
-                    ownConstraints.Remove("allOf");
-                    if ((schema["type"] != null && Allows(branchesToMerge[i], ownConstraints)) ||
-                        branchesToMerge.Where((_, index) => index != i).Any(b => Allows(branchesToMerge[i], b)))
-                    {
-                        branchesToMerge.RemoveAt(i);
-                        allOf.RemoveAt(i);
-                        changed = true;
-                    }
+                    JsonObject current = branchesToMerge[i];
+                    bool redundant = ownConstraints != null && Allows(current, ownConstraints);
+                    for (int j = 0; !redundant && j < branchesToMerge.Count; j++)
+                        if (i != j)
+                            redundant = Allows(current, branchesToMerge[j]);
+
+                    if (!redundant) continue;
+                    branchesToMerge.RemoveAt(i);
+                    allOf.RemoveAt(i);
+                    changed = true;
                 }
                 if (allOf.Count == 0) { schema.Remove("allOf"); return; }
 
                 bool parentIsAnnotations = schema.All(p => Annotation(p.Key) || p.Key is "allOf" or "type" or "nullable" or "enum");
                 if (!parentIsAnnotations) return;
                 if (schema["enum"] is JsonArray)
-                {
-                    JsonObject ownConstraints = schema.DeepClone().AsObject();
-                    ownConstraints.Remove("allOf");
-                    branchesToMerge.Add(ownConstraints);
-                }
+                    branchesToMerge.Add(ownConstraints ?? CopyConstraints(schema));
                 JsonObject? replacement = null;
                 if (branchesToMerge.Count == 1 && (Types(branchesToMerge[0]) & ~Types(schema)) == 0)
                     replacement = branchesToMerge[0].DeepClone().AsObject();
@@ -352,8 +445,7 @@ internal static class OpenApiJsonCompositionNormalizer
                 if (replacement == null) return;
                 foreach ((string key, JsonNode? value) in schema)
                     if (Annotation(key)) replacement[key] = value?.DeepClone();
-                schema.Clear();
-                foreach ((string key, JsonNode? value) in replacement) schema[key] = value?.DeepClone();
+                ReplaceContents(schema, replacement);
                 changed = true;
             }
             finally { active.Remove(schema); completed.Add(schema); }

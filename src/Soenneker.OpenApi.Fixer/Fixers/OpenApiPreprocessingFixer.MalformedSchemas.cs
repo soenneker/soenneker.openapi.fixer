@@ -32,7 +32,7 @@ public sealed partial class OpenApiPreprocessingFixer
             }
             if (properties.Count == 0) schema.Remove("properties");
         }
-        foreach (string keyword in new[] { "allOf", "oneOf", "anyOf" })
+        foreach (string keyword in CompositionAllOfFirst)
         {
             if (schema[keyword] is not JsonArray branches) continue;
             for (int index = 0; index < branches.Count; index++)

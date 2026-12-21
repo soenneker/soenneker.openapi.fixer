@@ -22,6 +22,12 @@ namespace Soenneker.OpenApi.Fixer;
 
 public sealed partial class OpenApiFixer : IOpenApiFixer
 {
+    private static readonly string[] PathSections = ["paths", "webhooks"];
+    private static readonly string[] HttpVerbs = ["get", "put", "post", "delete", "options", "head", "patch", "trace"];
+    private static readonly string[] FormVerbs = ["post", "put", "patch", "delete", "get", "head", "options", "trace"];
+    private static readonly string[] ServerVerbs = ["get", "post", "put", "patch", "delete", "head", "options", "trace"];
+    private static readonly string[] ReferenceKeywords = ["$ref", "$dynamicRef", "$recursiveRef"];
+    private static readonly string[] SchemaCompositions = ["allOf", "anyOf", "oneOf"];
     private static readonly string[] OneOfFirst = ["oneOf", "anyOf"];
     private static readonly string[] AnyOfFirst = ["anyOf", "oneOf"];
 
@@ -62,10 +68,16 @@ public sealed partial class OpenApiFixer : IOpenApiFixer
         _memoryStreamUtil = memoryStreamUtil;
     }
 
-    public async ValueTask Fix(string sourceFilePath, string targetFilePath,
-        CancellationToken cancellationToken = default)
+    public ValueTask Fix(string sourceFilePath, string targetFilePath, CancellationToken cancellationToken = default) =>
+        Fix(sourceFilePath, targetFilePath, null, cancellationToken);
+
+    private string Preprocess(string json, OpenApiFixerOptions? options, out JsonNode? parsed)
     {
-        await Fix(sourceFilePath, targetFilePath, null, cancellationToken).NoSync();
+        if (_preprocessingFixer is Fixers.OpenApiPreprocessingFixer concrete)
+            return concrete.Fix(json, options, out parsed);
+
+        parsed = null;
+        return _preprocessingFixer.Fix(json, options);
     }
 
     public async ValueTask Fix(string sourceFilePath, string targetFilePath, OpenApiFixerOptions? options,
@@ -269,10 +281,10 @@ public sealed partial class OpenApiFixer : IOpenApiFixer
 
             // The OpenAPI serializer can write decoded control characters back into string values.
             // Canonicalize once more before the JSON-based post-processing passes.
-            json = _preprocessingFixer.Fix(json, options);
+            json = Preprocess(json, options, out JsonNode? parsed);
             // Preserve the original text if no pass changes the document. Each pass observes
             // changes made by earlier passes without a serialization and parse between them.
-            JsonNode root = JsonNode.Parse(json)!;
+            JsonNode root = parsed ?? JsonNode.Parse(json)!;
             bool changed = RestoreUnrecognizedSchemaKeywords(root);
             changed |= CollapseAnnotationOnlyAllOfWrappers(root);
             changed |= OpenApiJsonCompositionNormalizer.NormalizeCore(root);
@@ -311,16 +323,21 @@ public sealed partial class OpenApiFixer : IOpenApiFixer
             if (options.ProjectComplexFormRequests) changed |= ProjectComplexFormRequestsCore(root);
             changed |= NormalizeClientSchemaCleanupCore(root, options);
 
-            if (changed)
-                json = root.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
-
             string fullTargetPath = Path.GetFullPath(targetFilePath);
             string temporaryTargetPath = $"{fullTargetPath}.{Guid.NewGuid()}.tmp";
 
             try
             {
                 _logger.LogProgress("Writing temporary OpenAPI output {TemporaryFilePath}", temporaryTargetPath);
-                await _fileUtil.Write(temporaryTargetPath, json, log: false, cancellationToken: cancellationToken);
+                if (changed)
+                {
+                    await using FileStream output = _fileUtil.OpenWrite(temporaryTargetPath, log: false);
+                    await JsonSerializer.SerializeAsync(output, root, OpenApiOutputContext.Default.JsonNode, cancellationToken);
+                }
+                else
+                {
+                    await _fileUtil.Write(temporaryTargetPath, json, log: false, cancellationToken: cancellationToken);
+                }
                 _logger.LogProgress("Validating temporary OpenAPI output {TemporaryFilePath}", temporaryTargetPath);
                 await ReadAndValidateOpenApi(temporaryTargetPath, cancellationToken).NoSync();
                 _logger.LogProgress("Validation succeeded; moving {TemporaryFilePath} to {TargetFilePath}", temporaryTargetPath, fullTargetPath);

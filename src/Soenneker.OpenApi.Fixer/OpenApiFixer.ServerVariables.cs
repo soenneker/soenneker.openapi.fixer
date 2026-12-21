@@ -1,6 +1,5 @@
 using System;
 using System.Linq;
-using System.Text.Json;
 using System.Text.Json.Nodes;
 
 namespace Soenneker.OpenApi.Fixer;
@@ -10,7 +9,7 @@ public sealed partial class OpenApiFixer
     private static string NormalizeUnresolvedServerVariables(string json)
     {
         JsonNode root = JsonNode.Parse(json)!;
-        return NormalizeUnresolvedServerVariablesCore(root) ? root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) : json;
+        return NormalizeUnresolvedServerVariablesCore(root) ? root.ToJsonString(OpenApiOutputContext.Default.Options) : json;
     }
 
     private static bool NormalizeUnresolvedServerVariablesCore(JsonNode root)
@@ -37,12 +36,12 @@ public sealed partial class OpenApiFixer
             }
         }
         Servers(root["servers"]);
-        foreach (string section in new[] { "paths", "webhooks" })
+        foreach (string section in PathSections)
             if (root[section] is JsonObject paths)
                 foreach (JsonObject item in paths.Select(p => p.Value).OfType<JsonObject>())
                 {
                     Servers(item["servers"]);
-                    foreach (string verb in new[] { "get", "post", "put", "patch", "delete", "head", "options", "trace" })
+                    foreach (string verb in ServerVerbs)
                         if (item[verb] is JsonObject operation) Servers(operation["servers"]);
                 }
         return changed;

@@ -423,6 +423,7 @@ public sealed partial class OpenApiFixer
         if (doc == null)
             return;
 
+        var visited = new HashSet<OpenApiSchema>(ReferenceEqualityComparer<OpenApiSchema>.Instance);
         // Extension payloads are data, not schemas. Preserve them intact.
         // paths, operations, params, request/response/headers
         if (doc.Paths != null)
@@ -438,7 +439,7 @@ public sealed partial class OpenApiFixer
                     foreach (var p in path.Parameters)
                     {
                         if (p?.Schema is OpenApiSchema pSchema)
-                            FixSchemaEnumWithoutType(pSchema, new HashSet<OpenApiSchema>());
+                            FixSchemaEnumWithoutType(pSchema, visited);
                     }
                 }
 
@@ -454,7 +455,7 @@ public sealed partial class OpenApiFixer
                             foreach (var p in op.Parameters)
                             {
                                 if (p?.Schema is OpenApiSchema pSchema)
-                                    FixSchemaEnumWithoutType(pSchema, new HashSet<OpenApiSchema>());
+                                    FixSchemaEnumWithoutType(pSchema, visited);
                             }
 
                         if (op.RequestBody is OpenApiRequestBody rb && rb.Content != null)
@@ -462,7 +463,7 @@ public sealed partial class OpenApiFixer
                             foreach (OpenApiMediaType media in rb.Content.Values.OfType<OpenApiMediaType>())
                                 if (media.Schema is OpenApiSchema mtSchema)
                                 {
-                                    FixSchemaEnumWithoutType(mtSchema, new HashSet<OpenApiSchema>());
+                                    FixSchemaEnumWithoutType(mtSchema, visited);
                                 }
                         }
 
@@ -474,12 +475,12 @@ public sealed partial class OpenApiFixer
                                 if (resp.Content != null)
                                     foreach (OpenApiMediaType media in resp.Content.Values.OfType<OpenApiMediaType>())
                                         if (media.Schema is OpenApiSchema mtSchema)
-                                            FixSchemaEnumWithoutType(mtSchema, new HashSet<OpenApiSchema>());
+                                            FixSchemaEnumWithoutType(mtSchema, visited);
                                 if (resp.Headers != null)
                                     foreach (var h in resp.Headers.Values)
                                     {
                                         if (h?.Schema is OpenApiSchema hSchema)
-                                            FixSchemaEnumWithoutType(hSchema, new HashSet<OpenApiSchema>());
+                                            FixSchemaEnumWithoutType(hSchema, visited);
                                     }
                             }
                     }
@@ -494,13 +495,13 @@ public sealed partial class OpenApiFixer
             if (doc.Components.Schemas != null)
                 foreach (IOpenApiSchema s in doc.Components.Schemas.Values)
                     if (s is OpenApiSchema os)
-                        FixSchemaEnumWithoutType(os, new HashSet<OpenApiSchema>());
+                        FixSchemaEnumWithoutType(os, visited);
 
             if (doc.Components.Parameters != null)
                 foreach (var p in doc.Components.Parameters.Values)
                 {
                     if (p?.Schema is OpenApiSchema pSchema)
-                        FixSchemaEnumWithoutType(pSchema, new HashSet<OpenApiSchema>());
+                        FixSchemaEnumWithoutType(pSchema, visited);
                 }
 
             if (doc.Components.RequestBodies != null)
@@ -509,7 +510,7 @@ public sealed partial class OpenApiFixer
                     if (rb?.Content != null)
                         foreach (var mt in rb.Content.Values)
                             if (mt?.Schema is OpenApiSchema mtSchema)
-                                FixSchemaEnumWithoutType(mtSchema, new HashSet<OpenApiSchema>());
+                                FixSchemaEnumWithoutType(mtSchema, visited);
                 }
 
             if (doc.Components.Responses != null)
@@ -518,14 +519,14 @@ public sealed partial class OpenApiFixer
                     if (r?.Content != null)
                         foreach (var mt in r.Content.Values)
                             if (mt?.Schema is OpenApiSchema mtSchema)
-                                FixSchemaEnumWithoutType(mtSchema, new HashSet<OpenApiSchema>());
+                                FixSchemaEnumWithoutType(mtSchema, visited);
                 }
 
             if (doc.Components.Headers != null)
                 foreach (var h in doc.Components.Headers.Values)
                 {
                     if (h?.Schema is OpenApiSchema hSchema)
-                        FixSchemaEnumWithoutType(hSchema, new HashSet<OpenApiSchema>());
+                        FixSchemaEnumWithoutType(hSchema, visited);
                 }
         }
     }
@@ -948,8 +949,8 @@ public sealed partial class OpenApiFixer
     {
         string raw = await _fileUtil.Read(path, log: false, cancellationToken: cancellationToken);
 
-        raw = _preprocessingFixer.Fix(raw, options);
-        raw = await PrepareSchemasForReader(raw, Path.GetFullPath(path), cancellationToken);
+        raw = Preprocess(raw, options, out JsonNode? parsed);
+        raw = await PrepareSchemasForReader(raw, parsed, Path.GetFullPath(path), cancellationToken);
         raw = ApplySchemaTypeOverrides(raw, options);
 
         return await _memoryStreamUtil.Get(raw, cancellationToken).NoSync();

@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Text.Json;
 using System.Text.Json.Nodes;
 
 namespace Soenneker.OpenApi.Fixer;
@@ -11,7 +10,7 @@ public sealed partial class OpenApiFixer
     private static string ProjectDivergentSuccessResponses(string json)
     {
         JsonNode root = JsonNode.Parse(json)!;
-        return ProjectDivergentSuccessResponsesCore(root) ? root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) : json;
+        return ProjectDivergentSuccessResponsesCore(root) ? root.ToJsonString(OpenApiOutputContext.Default.Options) : json;
     }
 
     private static bool ProjectDivergentSuccessResponsesCore(JsonNode root)
@@ -36,7 +35,7 @@ public sealed partial class OpenApiFixer
             return node as JsonObject;
         }
         bool changed = false;
-        foreach (string section in new[] { "paths", "webhooks" })
+        foreach (string section in PathSections)
         {
             if (root[section] is not JsonObject paths) continue;
             foreach ((string path, JsonNode? item) in paths)

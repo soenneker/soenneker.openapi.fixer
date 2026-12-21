@@ -18,6 +18,43 @@ public sealed class OpenApiCompositionRegressionTests : HostedUnitTest
     }
 
     [Test]
+    public async ValueTask Recursive_union_child_preserves_the_component_reference()
+    {
+        JsonNode root = JsonNode.Parse("""
+            {"components":{"schemas":{
+              "Tree":{"type":"object","properties":{"child":{"oneOf":[{"$ref":"#/components/schemas/Tree"}]}}},
+              "Other":{"anyOf":[{"$ref":"#/components/schemas/Tree"}]}
+            }}}
+            """)!;
+
+        OpenApiJsonCompositionNormalizer.NormalizeCore(root);
+        JsonNode schemas = root["components"]!["schemas"]!;
+        await Assert.That(schemas["Tree"]!["properties"]!["child"]!["oneOf"]![0]!["$ref"]!.GetValue<string>())
+            .IsEqualTo("#/components/schemas/Tree");
+        await Assert.That(schemas["Other"]!["anyOf"]![0]!["$ref"]!.GetValue<string>()).IsEqualTo("#/components/schemas/Tree");
+    }
+
+    [Test]
+    public async ValueTask Mutual_recursion_keeps_escaped_references_and_still_normalizes_unrelated_branches()
+    {
+        JsonNode root = JsonNode.Parse("""
+            {"components":{"schemas":{
+              "A/B":{"type":"object","properties":{"b":{"oneOf":[{"$ref":"#/components/schemas/B"}]}}},
+              "B":{"type":"object","properties":{"a":{"allOf":[{"$ref":"#/components/schemas/A~1B"}]}}},
+              "Name":{"oneOf":[{"type":"string"}]}
+            }}}
+            """)!;
+
+        OpenApiJsonCompositionNormalizer.NormalizeCore(root);
+        JsonNode schemas = root["components"]!["schemas"]!;
+        await Assert.That(schemas["A/B"]!["properties"]!["b"]!["oneOf"]![0]!["$ref"]!.GetValue<string>())
+            .IsEqualTo("#/components/schemas/B");
+        await Assert.That(schemas["B"]!["properties"]!["a"]!["allOf"]![0]!["$ref"]!.GetValue<string>())
+            .IsEqualTo("#/components/schemas/A~1B");
+        await Assert.That(schemas["Name"]!["type"]!.GetValue<string>()).IsEqualTo("string");
+    }
+
+    [Test]
     public async ValueTask Cloudflare_null_only_result_stays_inline(CancellationToken cancellationToken)
     {
         JsonObject schemas = await Fix("""
