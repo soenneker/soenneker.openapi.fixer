@@ -26,7 +26,7 @@ public sealed partial class OpenApiFixer
             {
                 if (!reference.All(p => p.Key is "$ref" or "title" or "description" || p.Key.StartsWith("x-", StringComparison.Ordinal)) ||
                     !id.TryGetValue(out string? path) || !path.StartsWith("#/components/schemas/", StringComparison.Ordinal) || !seen.Add(path)) return null;
-                node = schemas[path[21..].Replace("~1", "/").Replace("~0", "~")];
+                node = schemas[JsonPointerToken.Decode(path.AsSpan(21))];
             }
             return node as JsonObject;
         }
@@ -80,7 +80,7 @@ public sealed partial class OpenApiFixer
                 string parentReference = "#/components/schemas/" + name.Replace("~", "~0").Replace("/", "~1");
                 foreach ((string reference, JsonObject branch) in branches)
                 {
-                    string branchName = reference[21..].Replace("~1", "/").Replace("~0", "~");
+                    string branchName = JsonPointerToken.Decode(reference.AsSpan(21));
                     string wireTag = mapping.Where(p => p.Value?.ToString() == reference).Select(p => p.Key).Order(StringComparer.Ordinal).First();
                     string projectedName = GetTaggedUnionModelName(name, branchName, wireTag, modelNames);
                     schemas[projectedName] = new JsonObject { ["allOf"] = new JsonArray(new JsonObject { ["$ref"] = parentReference }, branch.DeepClone()) };

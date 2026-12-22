@@ -48,7 +48,7 @@ public sealed partial class OpenApiFixer
                 if (branch is not JsonObject obj) return null;
                 if (obj["$ref"] is not JsonValue reference) return obj;
                 string id = reference.GetValue<string>();
-                return id.StartsWith("#/components/schemas/", StringComparison.Ordinal) ? schemas[id[21..].Replace("~1", "/").Replace("~0", "~")] as JsonObject : null;
+                return id.StartsWith("#/components/schemas/", StringComparison.Ordinal) ? schemas[JsonPointerToken.Decode(id.AsSpan(21))] as JsonObject : null;
             }
             int remainingBranches = 128;
             bool IsObject(JsonObject target, int depth = 0)

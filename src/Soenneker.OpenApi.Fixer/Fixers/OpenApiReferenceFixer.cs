@@ -126,7 +126,7 @@ public sealed class OpenApiReferenceFixer : IOpenApiReferenceFixer
                 {
                     if (child["$ref"] is not JsonValue value || !value.TryGetValue(out string? reference) ||
                         reference == null || !reference.StartsWith("#/components/schemas/", StringComparison.Ordinal)) return false;
-                    string id = reference["#/components/schemas/".Length..].Replace("~1", "/", StringComparison.Ordinal).Replace("~0", "~", StringComparison.Ordinal);
+                    string id = JsonPointerToken.Decode(reference.AsSpan("#/components/schemas/".Length));
                     if (!mapping.TryGetValue(id, out string? renamed)) return false;
                     child["$ref"] = "#/components/schemas/" + renamed.Replace("~", "~0", StringComparison.Ordinal).Replace("/", "~1", StringComparison.Ordinal);
                     replacementCount++;

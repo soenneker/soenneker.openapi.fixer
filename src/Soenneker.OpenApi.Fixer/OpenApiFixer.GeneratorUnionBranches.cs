@@ -32,7 +32,7 @@ public sealed partial class OpenApiFixer
                     if (branch["type"]?.StringOrNull() == "array" && branch["items"] is JsonObject itemReference &&
                         ReferenceWithAnnotations(itemReference) && itemReference["$ref"] is JsonValue itemId &&
                         itemId.TryGetValue(out string? itemPath) && itemPath.StartsWith("#/components/schemas/", StringComparison.Ordinal) &&
-                        schemas[itemPath[21..].Replace("~1", "/").Replace("~0", "~")] is JsonObject itemSchema &&
+                        schemas[JsonPointerToken.Decode(itemPath.AsSpan(21))] is JsonObject itemSchema &&
                         itemSchema["type"]?.ToJsonString() is "\"string\"" or "\"integer\"" or "\"number\"" or "\"boolean\"" &&
                         itemSchema["oneOf"] == null && itemSchema["anyOf"] == null && itemSchema["allOf"] == null)
                     {
@@ -45,7 +45,7 @@ public sealed partial class OpenApiFixer
                     }
                     if (branch.Count == 1 && branch["$ref"] is JsonValue reference && reference.TryGetValue(out string? id) &&
                         id.StartsWith("#/components/schemas/", StringComparison.Ordinal) &&
-                        schemas[id[21..].Replace("~1", "/").Replace("~0", "~")] is JsonObject target &&
+                        schemas[JsonPointerToken.Decode(id.AsSpan(21))] is JsonObject target &&
                         target["type"] is JsonValue type && type.TryGetValue(out string? typeName) &&
                         typeName is "string" or "integer" or "number" or "boolean" && target["enum"] is JsonArray values &&
                         !values.Any(v => v is JsonValue value && value.TryGetValue(out string? text) && !string.IsNullOrEmpty(text)))
@@ -73,7 +73,7 @@ public sealed partial class OpenApiFixer
                 {
                     string id = reference.GetValue<string>();
                     if (!id.StartsWith("#/components/schemas/", StringComparison.Ordinal) || !seen.Add(id)) return false;
-                    bool result = RequiresObject(schemas[id[21..].Replace("~1", "/").Replace("~0", "~")], seen);
+                    bool result = RequiresObject(schemas[JsonPointerToken.Decode(id.AsSpan(21))], seen);
                     seen.Remove(id);
                     return result;
                 }
@@ -96,7 +96,7 @@ public sealed partial class OpenApiFixer
                     {
                         string id = reference.GetValue<string>();
                         if (!id.StartsWith("#/components/schemas/", StringComparison.Ordinal) || !seen.Add(id)) return null;
-                        node = schemas[id[21..].Replace("~1", "/").Replace("~0", "~")];
+                        node = schemas[JsonPointerToken.Decode(id.AsSpan(21))];
                     }
                     return node as JsonObject;
                 }

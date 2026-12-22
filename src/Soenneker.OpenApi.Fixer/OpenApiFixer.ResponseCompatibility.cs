@@ -49,7 +49,7 @@ public sealed partial class OpenApiFixer
                     annotations ??= new JsonObject();
                     if (!annotations.ContainsKey(key)) annotations[key] = annotation?.DeepClone();
                 }
-                node = root["components"]?[section]?[id[prefix.Length..].Replace("~1", "/").Replace("~0", "~")];
+                node = root["components"]?[section]?[JsonPointerToken.Decode(id.AsSpan(prefix.Length))];
             }
             if (node is JsonObject resolved && annotations != null)
             {

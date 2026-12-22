@@ -68,7 +68,7 @@ public sealed partial class OpenApiFixer
             if (reference.StartsWith(prefix, StringComparison.Ordinal))
             {
                 int slash = reference.IndexOf('/', prefix.Length);
-                key = reference[prefix.Length..(slash < 0 ? reference.Length : slash)].Replace("~1", "/").Replace("~0", "~");
+                key = JsonPointerToken.Decode(reference.AsSpan()[prefix.Length..(slash < 0 ? reference.Length : slash)]);
             }
             if (schemas[key] is JsonNode schema && used.Add(key)) pending.Enqueue(schema);
         }

@@ -57,7 +57,7 @@ internal static class OpenApiJsonCompositionNormalizer
         Dictionary<JsonValue, JsonObject?>? referenceTargets = null;
 
         JsonNode? Component(string id) =>
-            components?[id[schemaPrefix.Length..].Replace("~1", "/").Replace("~0", "~")];
+            components?[JsonPointerToken.Decode(id.AsSpan(schemaPrefix.Length))];
 
         // Traversals from different components often reach the same reference. Cache the edge,
         // not the traversal result: component contents can change in place during this pass.

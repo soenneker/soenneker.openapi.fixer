@@ -23,7 +23,7 @@ public sealed partial class OpenApiFixer
             {
                 string id = reference.GetValue<string>();
                 if (target.Count != 1 || !id.StartsWith("#/components/schemas/", StringComparison.Ordinal) || !seen.Add(id) ||
-                    schemas[id[21..].Replace("~1", "/").Replace("~0", "~")] is not JsonObject resolved) return false;
+                    schemas[JsonPointerToken.Decode(id.AsSpan(21))] is not JsonObject resolved) return false;
                 target = resolved;
             }
             if (ReferenceEquals(target, schema) || target["x-client-inline-scalar"]?.BooleanOrNull() != true || target["enum"] != null || target["anyOf"] != null || target["oneOf"] != null || target["allOf"] != null ||

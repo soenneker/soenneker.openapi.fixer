@@ -19,7 +19,7 @@ public sealed partial class OpenApiFixer
             {
                 string id = value.GetValue<string>();
                 if (!id.StartsWith("#/components/schemas/", StringComparison.Ordinal) || !seen.Add(id)) return null;
-                node = schemas?[id[21..].Replace("~1", "/").Replace("~0", "~")];
+                node = schemas?[JsonPointerToken.Decode(id.AsSpan(21))];
             }
             return node as JsonObject;
         }

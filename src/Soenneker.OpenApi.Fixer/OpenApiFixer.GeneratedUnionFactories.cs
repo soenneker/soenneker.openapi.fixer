@@ -57,7 +57,7 @@ public sealed partial class OpenApiFixer
             {
                 string id = reference.GetValue<string>();
                 if (!id.StartsWith("#/components/schemas/", StringComparison.Ordinal) || !seen.Add(id)) return null;
-                node = schemas[id[21..].Replace("~1", "/").Replace("~0", "~")];
+                node = schemas[JsonPointerToken.Decode(id.AsSpan(21))];
             }
             return node as JsonObject;
         }
@@ -79,7 +79,7 @@ public sealed partial class OpenApiFixer
             if (alternative?["$ref"] is not JsonValue reference) continue;
             string id = reference.GetValue<string>();
             if (!id.StartsWith("#/components/schemas/", StringComparison.Ordinal)) continue;
-            string component = id[21..].Replace("~1", "/").Replace("~0", "~");
+            string component = JsonPointerToken.Decode(id.AsSpan(21));
             JsonObject? branch = Resolve(alternative);
             if (branch == null || !ObjectShape(branch, new HashSet<JsonObject>())) continue;
             foreach ((string property, string type) in properties)
@@ -113,7 +113,7 @@ public sealed partial class OpenApiFixer
                 JsonObject? candidate = alternatives.Select(Resolve).FirstOrDefault(branch =>
                     branch?["type"]?.StringOrNull() == "array" && branch["items"]?["$ref"] is JsonValue reference &&
                     reference.TryGetValue(out string? path) && path.StartsWith("#/components/schemas/", StringComparison.Ordinal) &&
-                    itemType.EndsWith("." + path[21..].Replace("~1", "/").Replace("~0", "~"), StringComparison.Ordinal));
+                    itemType.EndsWith("." + JsonPointerToken.Decode(path.AsSpan(21)), StringComparison.Ordinal));
                 if (candidate != null) arrayBranches[property] = candidate;
             }
             if (arrayBranches.Count == alternatives.Count && arrayBranches.Count == objectCollections &&

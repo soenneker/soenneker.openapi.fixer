@@ -58,7 +58,7 @@ public sealed partial class OpenApiFixer
                     else
                     {
                         if (!active.Add(id)) return true;
-                        bool cycle = HasReferenceCycle(components?[id[21..].Replace("~1", "/").Replace("~0", "~")], active);
+                        bool cycle = HasReferenceCycle(components?[JsonPointerToken.Decode(id.AsSpan(21))], active);
                         active.Remove(id);
                         cycleCache[id] = cycle;
                         if (cycle) return true;
@@ -86,7 +86,7 @@ public sealed partial class OpenApiFixer
                     const string prefix = "#/components/schemas/";
                     if (other is not JsonObject { Count: 1 } reference || reference["$ref"]?.GetValue<string>() is not string id ||
                         !id.StartsWith(prefix, StringComparison.Ordinal) ||
-                        components?[id[prefix.Length..].Replace("~1", "/").Replace("~0", "~")] is not JsonObject target ||
+                        components?[JsonPointerToken.Decode(id.AsSpan(prefix.Length))] is not JsonObject target ||
                         target["nullable"]?.BooleanOrNull() == true || target["anyOf"] is not JsonArray { Count: > 0 } narrower ||
                         !narrower.All(branch => wider.Any(alternative => JsonNode.DeepEquals(branch, alternative))))
                         continue;
@@ -110,7 +110,7 @@ public sealed partial class OpenApiFixer
                     const string prefix = "#/components/schemas/";
                     if (branch.Count != 1 || !id.StartsWith(prefix, StringComparison.Ordinal) || !seen.Add(id))
                         break;
-                    target = components?[id[prefix.Length..].Replace("~1", "/").Replace("~0", "~")] as JsonObject;
+                    target = components?[JsonPointerToken.Decode(id.AsSpan(prefix.Length))] as JsonObject;
                 }
                 if (target == null || ReferenceEquals(target, schema) || HasReferenceCycle(target, new HashSet<string>(StringComparer.Ordinal)) ||
                     (schema["type"] != null && !JsonNode.DeepEquals(schema["type"], target["type"]) && !(target["type"] is JsonArray types && types.Any(t => JsonNode.DeepEquals(t, schema["type"])))))

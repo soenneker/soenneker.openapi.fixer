@@ -25,7 +25,7 @@ public sealed partial class OpenApiFixer
             {
                 if (!obj.All(p => p.Key == "$ref" || Annotation(p.Key)) || !reference.TryGetValue(out string? id) ||
                     !id.StartsWith("#/components/schemas/", StringComparison.Ordinal) || !seen.Add(id)) return null;
-                node = root["components"]?["schemas"]?[id[21..].Replace("~1", "/").Replace("~0", "~")];
+                node = root["components"]?["schemas"]?[JsonPointerToken.Decode(id.AsSpan(21))];
             }
             return node as JsonObject;
         }

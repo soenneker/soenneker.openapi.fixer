@@ -458,7 +458,7 @@ public sealed partial class OpenApiFixer
             reference is null || !reference.StartsWith("#/components/schemas/", StringComparison.Ordinal))
             return false;
 
-        referenceId = reference["#/components/schemas/".Length..].Replace("~1", "/", StringComparison.Ordinal).Replace("~0", "~", StringComparison.Ordinal);
+        referenceId = JsonPointerToken.Decode(reference.AsSpan("#/components/schemas/".Length));
         referencedSchema = components[referenceId] as JsonObject;
         return referencedSchema is not null;
     }

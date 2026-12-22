@@ -30,7 +30,7 @@ public sealed partial class OpenApiFixer
                 string id = reference.GetValue<string>();
                 const string prefix = "#/components/responses/";
                 if (!id.StartsWith(prefix, StringComparison.Ordinal) || !seen.Add(id)) return null;
-                node = root["components"]?["responses"]?[id[prefix.Length..].Replace("~1", "/").Replace("~0", "~")];
+                node = root["components"]?["responses"]?[JsonPointerToken.Decode(id.AsSpan(prefix.Length))];
             }
             return node as JsonObject;
         }
