@@ -15,39 +15,60 @@ internal static class OpenApiOperationMerger
         if (TrailingSlashes(target) != TrailingSlashes(source))
             throw new InvalidOperationException("Distinct trailing-slash routes with the same HTTP method cannot be merged without losing a wire URL.");
         target.Extensions ??= new Dictionary<string, IOpenApiExtension>();
-        foreach ((string key, IOpenApiExtension value) in source.Extensions ?? new Dictionary<string, IOpenApiExtension>())
-            target.Extensions.TryAdd(key, value);
+        if (source.Extensions != null)
+            foreach ((string key, IOpenApiExtension value) in source.Extensions)
+                target.Extensions.TryAdd(key, value);
         const string aliasesKey = "x-original-operation-ids";
         JsonArray aliases = target.Extensions.TryGetValue(aliasesKey, out IOpenApiExtension? extension) && extension is JsonNodeExtension { Node: JsonArray prior }
             ? prior.DeepClone().AsArray() : new JsonArray();
         foreach (string? id in new[] { target.OperationId, source.OperationId })
             if (!string.IsNullOrWhiteSpace(id) && !aliases.Any(n => n?.GetValue<string>() == id)) aliases.Add((JsonNode)id);
         target.Extensions[aliasesKey] = new JsonNodeExtension(aliases);
-        target.Servers = (target.Servers ?? new List<OpenApiServer>()).Concat(source.Servers ?? new List<OpenApiServer>()).ToList();
+        var servers = new List<OpenApiServer>((target.Servers?.Count ?? 0) + (source.Servers?.Count ?? 0));
+        if (target.Servers != null) servers.AddRange(target.Servers);
+        if (source.Servers != null) servers.AddRange(source.Servers);
+        target.Servers = servers;
         target.Description = Join(target.Description, source.Description);
         target.Summary = Join(target.Summary, source.Summary);
         target.Deprecated &= source.Deprecated;
         target.Tags ??= new HashSet<OpenApiTagReference>();
-        foreach (OpenApiTagReference tag in source.Tags ?? new HashSet<OpenApiTagReference>()) target.Tags.Add(tag);
+        if (source.Tags != null)
+            foreach (OpenApiTagReference tag in source.Tags) target.Tags.Add(tag);
         target.Parameters ??= new List<IOpenApiParameter>();
         target.Parameters = target.Parameters.Select(parameter =>
         {
             IOpenApiParameter? resolved = parameter is OpenApiParameterReference reference ? reference.Target : parameter;
             return resolved is OpenApiParameter concrete ? (IOpenApiParameter)concrete.CreateShallowCopy() : parameter;
         }).ToList();
-        IList<IOpenApiParameter> incoming = source.Parameters ?? new List<IOpenApiParameter>();
-        foreach (IOpenApiParameter parameter in target.Parameters)
-            if (parameter is OpenApiParameter concrete && concrete.In != ParameterLocation.Path &&
-                !incoming.Any(p => p.Name == concrete.Name && p.In == concrete.In)) concrete.Required = false;
+        IList<IOpenApiParameter> incoming = source.Parameters ?? Array.Empty<IOpenApiParameter>();
+        // Index only incoming keys. Keep the first target match, including for repeated source keys.
+        var indices = new Dictionary<(string? Name, ParameterLocation? In), int>(incoming.Count);
+        foreach (IOpenApiParameter parameter in incoming)
+            indices.TryAdd((parameter.Name, parameter.In), -1);
+
+        for (int i = 0; i < target.Parameters.Count; i++)
+        {
+            IOpenApiParameter parameter = target.Parameters[i];
+            var key = (parameter.Name, parameter.In);
+            if (indices.TryGetValue(key, out int first))
+            {
+                if (first < 0) indices[key] = i;
+            }
+            else if (parameter is OpenApiParameter concrete && concrete.In != ParameterLocation.Path)
+                concrete.Required = false;
+        }
+
         foreach (IOpenApiParameter parameter in incoming)
         {
-            int index = target.Parameters.ToList().FindIndex(p => p.Name == parameter.Name && p.In == parameter.In);
+            var key = (parameter.Name, parameter.In);
+            int index = indices[key];
             OpenApiParameter? resolved = parameter is OpenApiParameterReference reference ? reference.Target as OpenApiParameter : parameter as OpenApiParameter;
             if (resolved == null) throw new InvalidOperationException("Cannot merge an unresolved parameter reference.");
             var copy = (OpenApiParameter)resolved.CreateShallowCopy();
             if (index < 0)
             {
                 if (copy.In != ParameterLocation.Path) copy.Required = false;
+                indices[key] = target.Parameters.Count;
                 target.Parameters.Add(copy);
             }
             else
