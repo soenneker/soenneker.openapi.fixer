@@ -887,14 +887,23 @@ public sealed partial class OpenApiFixer
         return referencedSchemaIds;
     }
 
-    private static IList<IOpenApiSchema>? RemoveRedundantEmptyEnums(IList<IOpenApiSchema>? list, Func<OpenApiSchema, bool> isRedundant)
+    private static List<IOpenApiSchema>? RemoveRedundantEmptyEnums(IList<IOpenApiSchema>? branches)
     {
-        if (list == null || list.Count == 0)
-            return list;
+        static bool IsTrulyRedundantEmptyEnum(OpenApiSchema s) =>
+            s.Enum != null && s.Enum.Count == 0 && s.Type == null && (s.Properties == null || s.Properties.Count == 0) && s.Items == null &&
+            s.AdditionalProperties == null && s.OneOf == null && s.AnyOf == null && s.AllOf == null;
 
-        List<IOpenApiSchema> kept = list.Where(b => b is not OpenApiSchema concreteB || !isRedundant(concreteB))
-                                        .ToList();
-        return kept.Count == 0 ? null : kept;
+        if (branches == null)
+            return null;
+
+        var kept = new List<IOpenApiSchema>(branches.Count);
+        for (int i = 0; i < branches.Count; i++)
+        {
+            IOpenApiSchema branch = branches[i];
+            if (branch is not OpenApiSchema schema || !IsTrulyRedundantEmptyEnum(schema))
+                kept.Add(branch);
+        }
+        return kept.Count == 0 && branches.Count != 0 ? null : kept;
     }
 
     private void StripEmptyEnumBranches(OpenApiDocument document)
@@ -905,22 +914,15 @@ public sealed partial class OpenApiFixer
         var visited = new HashSet<OpenApiSchema>();
         var queue = new Queue<OpenApiSchema>(document.Components.Schemas.Values.OfType<OpenApiSchema>());
 
-        static bool IsTrulyRedundantEmptyEnum(OpenApiSchema s) =>
-            s.Enum != null && s.Enum.Count == 0 && s.Type == null && (s.Properties == null || s.Properties.Count == 0) && s.Items == null &&
-            s.AdditionalProperties == null && s.OneOf == null && s.AnyOf == null && s.AllOf == null;
-
         while (queue.Count > 0)
         {
             OpenApiSchema? schema = queue.Dequeue();
             if (schema == null || !visited.Add(schema))
                 continue;
 
-            schema.OneOf = RemoveRedundantEmptyEnums(schema.OneOf?.ToList(), IsTrulyRedundantEmptyEnum)
-                ?.ToList();
-            schema.AnyOf = RemoveRedundantEmptyEnums(schema.AnyOf?.ToList(), IsTrulyRedundantEmptyEnum)
-                ?.ToList();
-            schema.AllOf = RemoveRedundantEmptyEnums(schema.AllOf?.ToList(), IsTrulyRedundantEmptyEnum)
-                ?.ToList();
+            schema.OneOf = RemoveRedundantEmptyEnums(schema.OneOf);
+            schema.AnyOf = RemoveRedundantEmptyEnums(schema.AnyOf);
+            schema.AllOf = RemoveRedundantEmptyEnums(schema.AllOf);
 
             if (schema.Properties != null)
                 foreach (IOpenApiSchema? p in schema.Properties.Values)

@@ -36,28 +36,29 @@ public sealed class OpenApiSchemaFixer : IOpenApiSchemaFixer
                 Clean(concreteSchema, visited);
     }
 
+    private List<IOpenApiSchema>? FilterBranches(IList<IOpenApiSchema>? branches)
+    {
+        if (branches == null)
+            return null;
+
+        var result = new List<IOpenApiSchema>(branches.Count);
+        for (int i = 0; i < branches.Count; i++)
+        {
+            IOpenApiSchema child = branches[i];
+            if (child != null && (child is OpenApiSchemaReference || !IsSchemaEmpty(child)))
+                result.Add(child);
+        }
+        return result;
+    }
+
     public void Clean(OpenApiSchema schema, HashSet<OpenApiSchema> visited)
     {
         if (schema == null || !visited.Add(schema))
             return;
 
-        if (schema.AllOf != null)
-        {
-            schema.AllOf = schema.AllOf.Where(child => child != null && (child is OpenApiSchemaReference || !IsSchemaEmpty(child)))
-                                 .ToList();
-        }
-
-        if (schema.OneOf != null)
-        {
-            schema.OneOf = schema.OneOf.Where(child => child != null && (child is OpenApiSchemaReference || !IsSchemaEmpty(child)))
-                                 .ToList();
-        }
-
-        if (schema.AnyOf != null)
-        {
-            schema.AnyOf = schema.AnyOf.Where(child => child != null && (child is OpenApiSchemaReference || !IsSchemaEmpty(child)))
-                                 .ToList();
-        }
+        schema.AllOf = FilterBranches(schema.AllOf);
+        schema.OneOf = FilterBranches(schema.OneOf);
+        schema.AnyOf = FilterBranches(schema.AnyOf);
 
         if (schema.AllOf != null)
         {

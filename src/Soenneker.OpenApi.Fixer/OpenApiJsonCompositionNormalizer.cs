@@ -54,9 +54,24 @@ internal static class OpenApiJsonCompositionNormalizer
         Dictionary<JsonObject, bool>? recursive = null;
         HashSet<JsonObject>? visited = null;
         Stack<JsonNode>? pending = null;
+        Dictionary<JsonValue, JsonObject?>? referenceTargets = null;
 
         JsonNode? Component(string id) =>
             components?[id[schemaPrefix.Length..].Replace("~1", "/").Replace("~0", "~")];
+
+        // Traversals from different components often reach the same reference. Cache the edge,
+        // not the traversal result: component contents can change in place during this pass.
+        JsonObject? ReferenceTarget(JsonValue value)
+        {
+            referenceTargets ??= new(ReferenceEqualityComparer.Instance);
+            if (referenceTargets.TryGetValue(value, out JsonObject? target))
+                return target;
+
+            target = value.TryGetValue(out string? id) && id.StartsWith(schemaPrefix, StringComparison.Ordinal)
+                ? Component(id) as JsonObject : null;
+            referenceTargets.Add(value, target);
+            return target;
+        }
 
         // A component can already be complete when the walker reaches one of its children.
         // Copying it into that child would keep adding the same composition to the walk.
@@ -73,8 +88,7 @@ internal static class OpenApiJsonCompositionNormalizer
                 if (next is JsonObject obj)
                 {
                     if (!visited.Add(obj)) continue;
-                    if (obj["$ref"] is JsonValue value && value.TryGetValue(out string? id) &&
-                        id.StartsWith(schemaPrefix, StringComparison.Ordinal) && Component(id) is JsonObject referenced)
+                    if (obj["$ref"] is JsonValue value && ReferenceTarget(value) is JsonObject referenced)
                     {
                         if (ReferenceEquals(referenced, target)) return recursive[target] = true;
                         pending.Push(referenced);

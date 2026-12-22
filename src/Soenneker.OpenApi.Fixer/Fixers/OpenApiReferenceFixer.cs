@@ -385,7 +385,8 @@ public sealed class OpenApiReferenceFixer : IOpenApiReferenceFixer
         if (contentDict == null)
             return;
 
-        var visited = new HashSet<IOpenApiSchema>();
+        // Nested references only produce verbose diagnostics. Direct references still produce warnings.
+        HashSet<IOpenApiSchema>? visited = _logger.IsVerboseEnabled() ? new() : null;
 
         foreach ((string key, IOpenApiMediaType media) in contentDict)
         {
@@ -395,7 +396,8 @@ public sealed class OpenApiReferenceFixer : IOpenApiReferenceFixer
                 _logger.LogWarning("Unresolved schema reference '{RefId}' for media type '{MediaType}'", schemaRef.Reference.Id, key);
             }
 
-            ScrubAllRefs(schema, doc, visited);
+            if (visited != null)
+                ScrubAllRefs(schema, doc, visited);
         }
     }
 
@@ -496,11 +498,11 @@ public sealed class OpenApiReferenceFixer : IOpenApiReferenceFixer
 
     public void ScrubComponentRefs(OpenApiDocument doc, CancellationToken cancellationToken)
     {
-        var visited = new HashSet<IOpenApiSchema>();
+        HashSet<IOpenApiSchema>? visited = _logger.IsVerboseEnabled() ? new() : null;
 
         void PatchSchema(IOpenApiSchema? sch)
         {
-            if (sch != null)
+            if (sch != null && visited != null)
             {
                 ScrubAllRefs(sch, doc, visited);
             }

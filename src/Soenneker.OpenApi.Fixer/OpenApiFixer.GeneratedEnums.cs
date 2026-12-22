@@ -102,42 +102,59 @@ public sealed partial class OpenApiFixer
         JsonObject? existingXMsEnum = schemaObject["x-ms-enum"] as JsonObject;
         JsonArray? existingValuesArray = existingXMsEnum?["values"] as JsonArray;
 
-        var usedNames = new HashSet<string>(StringComparer.Ordinal);
-        var namesToInject = new Dictionary<string, string>(StringComparer.Ordinal);
-
-        foreach (JsonNode? enumNode in enumArray)
+        Dictionary<string, JsonObject>? existing = null;
+        if (existingValuesArray is { Count: > 0 })
         {
-            if (enumNode is not JsonValue enumValue || !enumValue.TryGetValue(out string? enumText))
-                continue;
-
-            string? existingName = GetExistingEnumValueName(existingValuesArray, enumText);
-
-            if (ShouldInjectKiotaEnumName(enumText, existingName))
-                continue;
-
-            string usedName = !string.IsNullOrWhiteSpace(existingName) ? existingName : enumText;
-
-            if (IsStandardCSharpEnumMemberIdentifier(usedName))
-                usedNames.Add(usedName);
+            existing = new Dictionary<string, JsonObject>(existingValuesArray.Count, StringComparer.Ordinal);
+            foreach (JsonNode? node in existingValuesArray)
+            {
+                // Preserve the first matching entry when the input contains duplicate wire values.
+                if (node is JsonObject item && item["value"] is JsonValue value && value.TryGetValue(out string? key) && key != null)
+                    existing.TryAdd(key, item);
+            }
         }
 
+        var usedNames = new HashSet<string>(StringComparer.Ordinal);
+        List<(string Value, string Name)>? pending = null;
         foreach (JsonNode? enumNode in enumArray)
         {
             if (enumNode is not JsonValue enumValue || !enumValue.TryGetValue(out string? enumText))
                 continue;
 
-            string? existingName = GetExistingEnumValueName(existingValuesArray, enumText);
+            JsonObject? entry = existing?.GetValueOrDefault(enumText);
+            string? existingName = entry?["name"] is JsonValue nameValue && nameValue.TryGetValue(out string? name) ? name : null;
+            if (!string.IsNullOrWhiteSpace(existingName))
+            {
+                if (IsStandardCSharpEnumMemberIdentifier(existingName))
+                {
+                    usedNames.Add(existingName);
+                    continue;
+                }
+                if (enumText.Length == 0)
+                    continue;
+            }
 
-            if (!ShouldInjectKiotaEnumName(enumText, existingName))
+            string safeName = BuildSafeEnumMemberName(enumText);
+            if (string.IsNullOrWhiteSpace(existingName) && enumText == safeName)
+            {
+                if (IsStandardCSharpEnumMemberIdentifier(enumText))
+                    usedNames.Add(enumText);
                 continue;
+            }
+            (pending ??= []).Add((enumText, safeName));
+        }
 
-            string enumName = MakeUniqueEnumMemberName(BuildSafeEnumMemberName(enumText), usedNames);
+        if (pending == null)
+            return false;
+
+        // Reserve existing identifiers before assigning names to values that need them.
+        var namesToInject = new Dictionary<string, string>(pending.Count, StringComparer.Ordinal);
+        foreach ((string enumText, string safeName) in pending)
+        {
+            string enumName = MakeUniqueEnumMemberName(safeName, usedNames);
             usedNames.Add(enumName);
             namesToInject[enumText] = enumName;
         }
-
-        if (namesToInject.Count == 0)
-            return false;
 
         bool changed = false;
         JsonObject xMsEnum = schemaObject["x-ms-enum"] as JsonObject ?? new JsonObject();
@@ -170,11 +187,7 @@ public sealed partial class OpenApiFixer
 
         foreach ((string enumValue, string enumName) in namesToInject)
         {
-            JsonObject? existingValue = valuesArray.OfType<JsonObject>()
-                                                   .FirstOrDefault(valueObject =>
-                                                       valueObject["value"] is JsonValue value && value.TryGetValue(out string? existingEnumValue) &&
-                                                       string.Equals(existingEnumValue, enumValue, StringComparison.Ordinal));
-
+            JsonObject? existingValue = existing?.GetValueOrDefault(enumValue);
             if (existingValue is null)
             {
                 valuesArray.Add((JsonNode?)new JsonObject
@@ -195,30 +208,6 @@ public sealed partial class OpenApiFixer
         }
 
         return changed;
-    }
-
-    private static string? GetExistingEnumValueName(JsonArray? valuesArray, string enumValue)
-    {
-        if (valuesArray is null)
-            return null;
-
-        JsonObject? existingValue = valuesArray.OfType<JsonObject>()
-                                               .FirstOrDefault(valueObject =>
-                                                   valueObject["value"] is JsonValue value && value.TryGetValue(out string? existingEnumValue) &&
-                                                   string.Equals(existingEnumValue, enumValue, StringComparison.Ordinal));
-
-        return existingValue?["name"] is JsonValue nameValue && nameValue.TryGetValue(out string? existingName) ? existingName : null;
-    }
-
-    private static bool ShouldInjectKiotaEnumName(string enumValue, string? existingName)
-    {
-        if (string.IsNullOrEmpty(enumValue))
-            return string.IsNullOrWhiteSpace(existingName);
-
-        if (!string.IsNullOrWhiteSpace(existingName))
-            return !IsStandardCSharpEnumMemberIdentifier(existingName);
-
-        return !string.Equals(enumValue, BuildSafeEnumMemberName(enumValue), StringComparison.Ordinal);
     }
 
     private static bool IsStandardCSharpEnumMemberIdentifier(string? name)
@@ -401,7 +390,7 @@ public sealed partial class OpenApiFixer
             return $"Value{Convert.ToHexString(hash.AsSpan(0, 8))}";
         }
 
-        if (enumValue.All(char.IsWhiteSpace))
+        if (string.IsNullOrWhiteSpace(enumValue))
             return BuildWhitespaceOnlyEnumMemberName(enumValue);
 
         if (_multiCharacterEnumTokens.TryGetValue(enumValue, out string? combinedToken))

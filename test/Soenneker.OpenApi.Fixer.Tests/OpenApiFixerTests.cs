@@ -485,6 +485,54 @@ public sealed class OpenApiFixerTests : HostedUnitTest
     }
 
     [Test]
+    public async ValueTask Enum_metadata_preserves_first_match_and_reserves_later_names()
+    {
+        JsonObject schema = JsonNode.Parse("""
+            {
+              "enum": ["ready", "busy", "other"],
+              "x-ms-enum": { "values": [
+                { "value": "ready", "name": "invalid_name" },
+                { "value": "ready", "name": "Second" },
+                { "value": "busy", "name": "Ready" }
+              ] }
+            }
+            """)!.AsObject();
+
+        InvokePrivateMethod<bool>(_util, "TryInjectKiotaEnumValueNames", schema, "Status");
+
+        JsonArray values = schema["x-ms-enum"]!["values"]!.AsArray();
+        await Assert.That(values.Count).IsEqualTo(4);
+        await Assert.That(values[0]!["name"]!.GetValue<string>()).IsEqualTo("Ready1");
+        await Assert.That(values[1]!["name"]!.GetValue<string>()).IsEqualTo("Second");
+        await Assert.That(values[2]!["name"]!.GetValue<string>()).IsEqualTo("Ready");
+        await Assert.That(values[3]!["name"]!.GetValue<string>()).IsEqualTo("Other");
+    }
+
+    [Test]
+    public async ValueTask Path_parameter_sets_are_isolated_between_paths_and_operations()
+    {
+        const string spec = """
+            {
+              "openapi": "3.0.0",
+              "info": { "title": "Paths", "version": "1" },
+              "paths": {
+                "/a/{id}/{id}": {
+                  "get": { "parameters": [{ "name": "id", "in": "path" }] },
+                  "post": {}
+                },
+                "/b": { "get": { "parameters": [{ "name": "id", "in": "path" }] } }
+              }
+            }
+            """;
+
+        JsonNode paths = JsonNode.Parse(_preprocessingFixer.Fix(spec))!["paths"]!;
+        JsonArray added = paths["/a/{id}/{id}"]!["post"]!["parameters"]!.AsArray();
+        await Assert.That(added.Count).IsEqualTo(1);
+        await Assert.That(added[0]!["name"]!.GetValue<string>()).IsEqualTo("id");
+        await Assert.That(paths["/b"]!["get"]!["parameters"]!.AsArray().Count).IsEqualTo(0);
+    }
+
+    [Test]
     public async ValueTask Preprocessing_should_require_all_path_parameters(CancellationToken cancellationToken)
     {
         const string spec = """

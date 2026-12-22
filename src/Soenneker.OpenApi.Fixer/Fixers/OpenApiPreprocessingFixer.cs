@@ -133,29 +133,49 @@ public sealed partial class OpenApiPreprocessingFixer : IOpenApiPreprocessingFix
             content.Remove("description");
             changed = true;
         }
-        JsonObject[] media = content.Where(p => p.Key.Contains('/') && p.Value is JsonObject).Select(p => p.Value!.AsObject()).ToArray();
-        if (media.Length == 1 && media[0]["schema"] == null && content["schema"] is JsonObject misplacedSchema)
+        if (content["schema"] is JsonObject misplacedSchema)
         {
-            media[0]["schema"] = misplacedSchema.DeepClone();
-            content.Remove("schema");
-            changed = true;
+            JsonObject? onlyMedia = null;
+            foreach ((string key, JsonNode? node) in content)
+            {
+                if (node is not JsonObject media || !key.Contains('/'))
+                    continue;
+                if (onlyMedia != null)
+                {
+                    onlyMedia = null;
+                    break;
+                }
+                onlyMedia = media;
+            }
+            if (onlyMedia != null && onlyMedia["schema"] == null)
+            {
+                onlyMedia["schema"] = misplacedSchema.DeepClone();
+                content.Remove("schema");
+                changed = true;
+            }
         }
-        foreach ((string mediaType, JsonNode? value) in content.ToList())
+
+        List<(string Original, string Normalized, JsonNode? Value)>? renames = null;
+        foreach ((string mediaType, JsonNode? value) in content)
         {
-            string normalized = mediaType.Trim();
-            while (normalized.EndsWith(';'))
+            ReadOnlySpan<char> normalized = mediaType.AsSpan().Trim();
+            while (!normalized.IsEmpty && normalized[^1] == ';')
                 normalized = normalized[..^1].TrimEnd();
 
-            if (normalized.Length == 0 || normalized == mediaType)
-                continue;
+            if (!normalized.IsEmpty && normalized.Length != mediaType.Length)
+                (renames ??= []).Add((mediaType, normalized.ToString(), value));
+        }
+        if (renames == null)
+            return changed;
 
+        foreach ((string mediaType, string normalized, JsonNode? value) in renames)
+        {
             // Keep an explicitly supplied canonical entry when both spellings exist.
             content.Remove(mediaType);
             if (!content.ContainsKey(normalized))
                 content[normalized] = value;
-            changed = true;
         }
-        return changed;
+        return true;
     }
 
     private static JsonNode? ReadDuplicateTolerantNode(JsonElement element, ref int duplicates)
@@ -200,34 +220,49 @@ public sealed partial class OpenApiPreprocessingFixer : IOpenApiPreprocessingFix
         if (document["components"] is JsonObject components)
         {
             if (components["parameters"] is JsonObject parameters)
-                foreach (JsonNode? parameter in parameters.Select(entry => entry.Value))
+                foreach ((_, JsonNode? parameter) in parameters)
                     changed |= NormalizeParameterFields(parameter);
             AddPaths(components["pathItems"], hasTemplate: false);
             if (components["callbacks"] is JsonObject callbacks)
-                foreach (JsonNode? callback in callbacks.Select(entry => entry.Value))
+                foreach ((_, JsonNode? callback) in callbacks)
                     AddPaths(callback, hasTemplate: false, skipExtensions: true);
         }
         if (document["parameters"] is JsonObject legacyParameters)
-            foreach (JsonNode? parameter in legacyParameters.Select(entry => entry.Value))
+            foreach ((_, JsonNode? parameter) in legacyParameters)
                 changed |= NormalizeParameterFields(parameter);
 
+        // Only the current path uses these collections. Keep a null template distinct from
+        // a path with no placeholders, which still needs extraneous parameters removed.
+        var pathNames = new HashSet<string>(StringComparer.Ordinal);
+        var declared = new HashSet<string>(StringComparer.Ordinal);
+        var operations = new List<JsonObject>();
         while (pending.TryDequeue(out var entry))
         {
             (JsonObject pathItem, string? template) = entry;
-            HashSet<string>? names = template is null ? null : Regex.Matches(template, @"\{([^/{}]+)\}", RegexOptions.CultureInvariant)
-                .Select(match => match.Groups[1].Value).ToHashSet(StringComparer.Ordinal);
+            pathNames.Clear();
+            if (template != null && template.Contains('{'))
+            {
+                foreach (ValueMatch match in Regex.EnumerateMatches(template, @"\{[^/{}]+\}", RegexOptions.CultureInvariant))
+                    pathNames.Add(template.Substring(match.Index + 1, match.Length - 2));
+            }
+            HashSet<string>? names = template == null ? null : pathNames;
             NormalizeParameters(pathItem, names);
-            var operations = pathItem.Where(entry => OpenApiJsonSchemaWalker.IsOperation(entry.Key)).Select(entry => entry.Value).OfType<JsonObject>().ToList();
+            operations.Clear();
+            foreach ((string key, JsonNode? value) in pathItem)
+                if (value is JsonObject operation && OpenApiJsonSchemaWalker.IsOperation(key))
+                    operations.Add(operation);
             if (pathItem["additionalOperations"] is JsonObject additionalOperations)
-                operations.AddRange(additionalOperations.Select(entry => entry.Value).OfType<JsonObject>());
+                foreach ((_, JsonNode? value) in additionalOperations)
+                    if (value is JsonObject operation)
+                        operations.Add(operation);
             foreach (JsonObject operation in operations)
             {
                 if (schemeNames != null)
                     RenameSecurityRequirements(operation["security"], schemeNames);
                 NormalizeParameters(operation, names);
-                if (names != null)
+                if (names is { Count: > 0 })
                 {
-                    var declared = new HashSet<string>(StringComparer.Ordinal);
+                    declared.Clear();
                     CollectDeclared(pathItem["parameters"], declared);
                     CollectDeclared(operation["parameters"], declared);
                     foreach (string name in names)
@@ -246,7 +281,7 @@ public sealed partial class OpenApiPreprocessingFixer : IOpenApiPreprocessingFix
                     }
                 }
                 if (operation["callbacks"] is JsonObject callbacks)
-                    foreach (JsonNode? callback in callbacks.Select(entry => entry.Value))
+                    foreach ((_, JsonNode? callback) in callbacks)
                         AddPaths(callback, hasTemplate: false, skipExtensions: true);
             }
         }
@@ -298,17 +333,18 @@ public sealed partial class OpenApiPreprocessingFixer : IOpenApiPreprocessingFix
 
         JsonObject? ResolveParameter(JsonNode? node)
         {
-            var visited = new HashSet<string>(StringComparer.Ordinal);
+            HashSet<string>? visited = null;
             while (node is JsonObject parameter)
             {
                 if (parameter["$ref"] is not JsonValue reference || !reference.TryGetValue(out string? text))
                     return parameter;
-                if (text is null || !text.StartsWith("#/", StringComparison.Ordinal) || !visited.Add(text))
+                if (text is null || !text.StartsWith("#/", StringComparison.Ordinal) || !(visited ??= new(StringComparer.Ordinal)).Add(text))
                     return null;
                 node = document;
-                foreach (string token in text[2..].Split('/'))
+                ReadOnlySpan<char> pointer = text.AsSpan(2);
+                foreach (Range segment in pointer.Split('/'))
                 {
-                    string key = Uri.UnescapeDataString(token).Replace("~1", "/", StringComparison.Ordinal).Replace("~0", "~", StringComparison.Ordinal);
+                    string key = Uri.UnescapeDataString(pointer[segment].ToString()).Replace("~1", "/", StringComparison.Ordinal).Replace("~0", "~", StringComparison.Ordinal);
                     node = node is JsonObject obj ? obj[key] : null;
                 }
             }
