@@ -77,14 +77,14 @@ public sealed partial class OpenApiFixer
                 union["properties"] = new JsonObject { [tag] = new JsonObject { ["type"] = "string" } };
                 union["required"] = new JsonArray(JsonValue.Create(tag));
                 union["discriminator"] = new JsonObject { ["propertyName"] = tag, ["mapping"] = mapping };
-                string parentReference = "#/components/schemas/" + name.Replace("~", "~0").Replace("/", "~1");
+                string parentReference = JsonPointerToken.Append("#/components/schemas/", name);
                 foreach ((string reference, JsonObject branch) in branches)
                 {
                     string branchName = JsonPointerToken.Decode(reference.AsSpan(21));
                     string wireTag = mapping.Where(p => p.Value?.ToString() == reference).Select(p => p.Key).Order(StringComparer.Ordinal).First();
                     string projectedName = GetTaggedUnionModelName(name, branchName, wireTag, modelNames);
                     schemas[projectedName] = new JsonObject { ["allOf"] = new JsonArray(new JsonObject { ["$ref"] = parentReference }, branch.DeepClone()) };
-                    string projectedReference = "#/components/schemas/" + projectedName.Replace("~", "~0").Replace("/", "~1");
+                    string projectedReference = JsonPointerToken.Append("#/components/schemas/", projectedName);
                     foreach (string label in mapping.Where(p => p.Value?.ToString() == reference).Select(p => p.Key).ToArray()) mapping[label] = projectedReference;
                     owned.Add(reference);
                 }

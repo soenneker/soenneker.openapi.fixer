@@ -83,7 +83,7 @@ public sealed partial class OpenApiFixer
             void Add(JsonNode? child, string key, string childKind)
             {
                 if (child is JsonObject obj)
-                    pending.Push((obj, pointer + "/" + Uri.EscapeDataString(key.Replace("~", "~0", StringComparison.Ordinal).Replace("/", "~1", StringComparison.Ordinal)), childKind));
+                    pending.Push((obj, pointer + "/" + Uri.EscapeDataString(JsonPointerToken.Append(string.Empty, key)), childKind));
             }
             void Map(string key, string childKind) => Add(node[key], key, "map:" + childKind);
             switch (kind)
