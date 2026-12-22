@@ -1,12 +1,12 @@
 using Microsoft.Extensions.Logging;
 using Soenneker.OpenApi.Fixer.Fixers.Abstract;
+using Soenneker.Utils.PooledStringBuilders;
 using System;
 using System.Collections.Frozen;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Numerics;
-using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
@@ -892,7 +892,8 @@ public sealed partial class OpenApiPreprocessingFixer : IOpenApiPreprocessingFix
 
     internal static string NormalizeLooseJsonSyntax(string json)
     {
-        var builder = new StringBuilder(json.Length + 16);
+        using var builder = new PooledStringBuilder(stackalloc char[256]);
+        int start = 0;
         bool inString = false;
         bool escaped = false;
         bool lineComment = false;
@@ -903,16 +904,18 @@ public sealed partial class OpenApiPreprocessingFixer : IOpenApiPreprocessingFix
         {
             char value = json[index];
             if (index == 0 && value == '\uFEFF')
+            {
+                start = 1;
                 continue;
+            }
 
             if (lineComment || blockComment)
             {
-                builder.Append(value);
                 if (lineComment && value is '\r' or '\n')
                     lineComment = false;
                 else if (blockComment && value == '*' && index + 1 < json.Length && json[index + 1] == '/')
                 {
-                    builder.Append(json[++index]);
+                    index++;
                     blockComment = false;
                 }
                 continue;
@@ -922,12 +925,17 @@ public sealed partial class OpenApiPreprocessingFixer : IOpenApiPreprocessingFix
             {
                 if (value < ' ')
                 {
-                    builder.Append(escaped ? "u" : "\\u").Append(((int)value).ToString("X4", CultureInfo.InvariantCulture));
+                    const string hex = "0123456789ABCDEF";
+                    builder.Append(json.AsSpan(start, index - start));
+                    if (!escaped)
+                        builder.Append('\\');
+                    builder.Append('u', '0', '0');
+                    builder.Append(hex[value >> 4], hex[value & 15]);
+                    start = index + 1;
                     escaped = false;
                     continue;
                 }
 
-                builder.Append(value);
                 if (escaped)
                     escaped = false;
                 else if (value == '\\')
@@ -944,13 +952,13 @@ public sealed partial class OpenApiPreprocessingFixer : IOpenApiPreprocessingFix
             {
                 lineComment = json[index + 1] == '/';
                 blockComment = !lineComment;
-                builder.Append(value).Append(json[++index]);
+                index++;
                 continue;
             }
 
             if (value == '"')
                 inString = true;
-            else if (previous is ':' or '[' or ',')
+            else if (previous is ':' or '[' or ',' && !char.IsWhiteSpace(value))
             {
                 string? replacement = null;
                 int length = 0;
@@ -967,19 +975,26 @@ public sealed partial class OpenApiPreprocessingFixer : IOpenApiPreprocessingFix
                 }
                 if (replacement != null)
                 {
-                    builder.Append(replacement);
+                    if (!json.AsSpan(index, length).SequenceEqual(replacement))
+                    {
+                        builder.Append(json.AsSpan(start, index - start));
+                        builder.Append(replacement);
+                        start = index + length;
+                    }
                     index += length - 1;
                     previous = replacement[^1];
                     continue;
                 }
             }
 
-            builder.Append(value);
             if (!char.IsWhiteSpace(value))
                 previous = value;
         }
 
-        string result = builder.ToString();
-        return string.Equals(result, json, StringComparison.Ordinal) ? json : result;
+        if (start == 0)
+            return json;
+
+        builder.Append(json.AsSpan(start));
+        return builder.ToString();
     }
 }

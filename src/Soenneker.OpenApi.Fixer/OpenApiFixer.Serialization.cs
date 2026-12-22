@@ -7,7 +7,6 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Net.Http;
-using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Threading;
@@ -258,11 +257,26 @@ public sealed partial class OpenApiFixer
         if (!json.Contains("True", StringComparison.Ordinal) && !json.Contains("False", StringComparison.Ordinal))
             return json;
 
-        StringBuilder? builder = null;
+        int first = ProcessJsonBooleans(json, 0, default);
+        if (first < 0)
+            return json;
+
+        return string.Create(json.Length, (json, first), static (output, state) =>
+        {
+            string source = state.json;
+            source.AsSpan().CopyTo(output);
+            output[state.first] = char.ToLowerInvariant(source[state.first]);
+            ProcessJsonBooleans(source, state.first + (source[state.first] == 'T' ? 4 : 5), output);
+        });
+    }
+
+    // An empty destination probes for the first repair before allocating the result.
+    private static int ProcessJsonBooleans(string json, int start, Span<char> output)
+    {
         bool inString = false;
         bool escaped = false;
 
-        for (var i = 0; i < json.Length; i++)
+        for (int i = start; i < json.Length; i++)
         {
             char current = json[i];
 
@@ -290,12 +304,14 @@ public sealed partial class OpenApiFixer
             if (tokenLength == 0 || !IsJsonValueToken(json, i, tokenLength))
                 continue;
 
-            builder ??= new StringBuilder(json);
-            builder[i] = char.ToLowerInvariant(current);
+            if (output.IsEmpty)
+                return i;
+
+            output[i] = char.ToLowerInvariant(current);
             i += tokenLength - 1;
         }
 
-        return builder?.ToString() ?? json;
+        return -1;
     }
 
     private static bool IsJsonValueToken(string json, int start, int length)
