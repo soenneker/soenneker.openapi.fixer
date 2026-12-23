@@ -13,7 +13,7 @@ public sealed partial class OpenApiFixer
     public async ValueTask<OpenApiGeneratedClientRepairReport> RepairGeneratedClient(string generatedRoot, CancellationToken cancellationToken = default)
     {
         var warnings = new List<string>();
-        if (!Directory.Exists(generatedRoot))
+        if (!await _directoryUtil.Exists(generatedRoot, cancellationToken))
             return new OpenApiGeneratedClientRepairReport { FileCount = 0, ChangedFiles = [], Warnings = ["Generated directory does not exist."] };
         if (await ReadGeneratedUnionSchemas(generatedRoot, cancellationToken) == null)
             warnings.Add("Local schema metadata could not be loaded from kiota-lock.json; schema-dependent repairs are unavailable.");
@@ -29,13 +29,13 @@ public sealed partial class OpenApiFixer
         };
     }
 
-    private static async ValueTask<Dictionary<string, string>> HashGeneratedFiles(string root, CancellationToken cancellationToken)
+    private async ValueTask<Dictionary<string, string>> HashGeneratedFiles(string root, CancellationToken cancellationToken)
     {
         var result = new Dictionary<string, string>(StringComparer.Ordinal);
-        foreach (string path in Directory.EnumerateFiles(root, "*.cs", SearchOption.AllDirectories))
+        foreach (string path in await _directoryUtil.GetFilesByExtension(root, ".cs", recursive: true, cancellationToken: cancellationToken))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            await using FileStream stream = File.OpenRead(path);
+            await using FileStream stream = _fileUtil.OpenRead(path);
             result[path] = Convert.ToHexString(await SHA256.HashDataAsync(stream, cancellationToken));
         }
         return result;

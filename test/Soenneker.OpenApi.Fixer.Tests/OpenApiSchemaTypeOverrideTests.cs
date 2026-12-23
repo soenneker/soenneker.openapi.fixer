@@ -1,3 +1,4 @@
+using Soenneker.Utils.File.Abstract;
 using System;
 using System.IO;
 using System.Text.Json.Nodes;
@@ -35,7 +36,7 @@ public sealed class OpenApiSchemaTypeOverrideTests(Host host) : HostedUnitTest(h
         await WithFiles(async (source, target) =>
         {
             await Resolve<IOpenApiFixer>(true).Fix(source, target, options, cancellationToken);
-            JsonNode library = JsonNode.Parse(await File.ReadAllTextAsync(target, cancellationToken))!["components"]!["schemas"]!["Library"]!;
+            JsonNode library = JsonNode.Parse(await Resolve<IFileUtil>(true).Read(target, cancellationToken: cancellationToken))!["components"]!["schemas"]!["Library"]!;
             JsonNode properties = library["properties"]!;
             JsonNode score = properties["trustScore"]!;
             await Assert.That(score["type"]!.GetValue<string>()).IsEqualTo(enabled ? "number" : "integer");
@@ -70,9 +71,9 @@ public sealed class OpenApiSchemaTypeOverrideTests(Host host) : HostedUnitTest(h
             JsonNode document = JsonNode.Parse(sourceSpec)!;
             document["paths"]!["/search"]!["get"]!["responses"]!["200"]!["content"]!["application/json"]!["schema"]!["items"]!["allOf"]![0]!["type"] =
                 new JsonArray("integer", "null");
-            await File.WriteAllTextAsync(source, document.ToJsonString(), cancellationToken);
+            await Resolve<IFileUtil>(true).Write(source, document.ToJsonString(), cancellationToken: cancellationToken);
             await Resolve<IOpenApiFixer>(true).Fix(source, target, options, cancellationToken);
-            string result = await File.ReadAllTextAsync(target, cancellationToken);
+            string result = await Resolve<IFileUtil>(true).Read(target, cancellationToken: cancellationToken);
             // Normalization may inline the composition or extract it to a component. The corrected
             // nullable type must survive either representation all the way to the serialized output.
             bool corrected = false;
@@ -107,7 +108,7 @@ public sealed class OpenApiSchemaTypeOverrideTests(Host host) : HostedUnitTest(h
         options.SchemaTypeOverrides.Add(pointer, new() { Type = type });
         await WithFiles(async (source, target) =>
         {
-            await File.WriteAllTextAsync(target, "existing output", cancellationToken);
+            await Resolve<IFileUtil>(true).Write(target, "existing output", cancellationToken: cancellationToken);
             ArgumentException? failure = null;
             try
             {
@@ -118,7 +119,7 @@ public sealed class OpenApiSchemaTypeOverrideTests(Host host) : HostedUnitTest(h
                 failure = exception;
             }
             await Assert.That(failure).IsNotNull();
-            await Assert.That(await File.ReadAllTextAsync(target, cancellationToken)).IsEqualTo("existing output");
+            await Assert.That(await Resolve<IFileUtil>(true).Read(target, cancellationToken: cancellationToken)).IsEqualTo("existing output");
         }, cancellationToken);
     }
 

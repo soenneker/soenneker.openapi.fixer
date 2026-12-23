@@ -10,20 +10,20 @@ namespace Soenneker.OpenApi.Fixer;
 
 public sealed partial class OpenApiFixer
 {
-    private static async ValueTask<Dictionary<string, Dictionary<string, int>>> ReadGeneratedRouteAliases(string root, CancellationToken ct)
+    private async ValueTask<Dictionary<string, Dictionary<string, int>>> ReadGeneratedRouteAliases(string root, CancellationToken ct)
     {
         var aliases = new Dictionary<string, Dictionary<string, int>>(StringComparer.Ordinal);
         string lockPath = Path.Combine(root, "kiota-lock.json");
-        if (!File.Exists(lockPath)) return aliases;
-        JsonNode? configuration = JsonNode.Parse(await File.ReadAllTextAsync(lockPath, ct));
+        if (!await _fileUtil.Exists(lockPath, ct)) return aliases;
+        JsonNode? configuration = JsonNode.Parse(await _fileUtil.Read(lockPath, cancellationToken: ct));
         string? location = configuration?["descriptionLocation"]?.GetValue<string>();
         if (string.IsNullOrWhiteSpace(location) || Uri.TryCreate(location, UriKind.Absolute, out Uri? uri) && !uri.IsFile) return aliases;
         string sourcePath = Uri.TryCreate(location, UriKind.Absolute, out Uri? fileUri) && fileUri.IsFile ? fileUri.LocalPath : Path.GetFullPath(Path.Combine(root, location));
-        if (!File.Exists(sourcePath)) return aliases;
+        if (!await _fileUtil.Exists(sourcePath, ct)) return aliases;
         // These metadata repairs consume the fixer's JSON output; raw YAML has no fixer annotations.
         if (Path.GetExtension(sourcePath).Equals(".yaml", StringComparison.OrdinalIgnoreCase) ||
             Path.GetExtension(sourcePath).Equals(".yml", StringComparison.OrdinalIgnoreCase)) return aliases;
-        JsonNode? document = JsonNode.Parse(await File.ReadAllTextAsync(sourcePath, ct));
+        JsonNode? document = JsonNode.Parse(await _fileUtil.Read(sourcePath, cancellationToken: ct));
         if (document?["paths"] is not JsonObject paths) return aliases;
         foreach ((string path, JsonNode? item) in paths)
             if (item is JsonObject operations)

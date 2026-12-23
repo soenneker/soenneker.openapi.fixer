@@ -1,3 +1,4 @@
+using Soenneker.Utils.Directory.Abstract;
 using Soenneker.Utils.File.Abstract;
 using System;
 using System.IO;
@@ -24,7 +25,7 @@ public sealed class OpenApiPremergeTests(Host host) : HostedUnitTest(host)
             }}
             """;
         string directory = Path.Combine(Path.GetTempPath(), "fix-premerge-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(directory);
+        await Resolve<IDirectoryUtil>(true).Create(directory, cancellationToken: cancellationToken);
         try
         {
             string path = Path.Combine(directory, "api.json");
@@ -41,7 +42,7 @@ public sealed class OpenApiPremergeTests(Host host) : HostedUnitTest(host)
                 await Assert.That(root["components"]!["schemas"]!["DateTime"]!["minLength"]!.GetValue<int>()).IsEqualTo(20);
             }
         }
-        finally { Directory.Delete(directory, true); }
+        finally { await Resolve<IDirectoryUtil>(true).Delete(directory); }
     }
 
     [Test]
@@ -60,7 +61,7 @@ public sealed class OpenApiPremergeTests(Host host) : HostedUnitTest(host)
             }}}
             """;
         string directory = Path.Combine(Path.GetTempPath(), "fix-premerge-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(directory);
+        await Resolve<IDirectoryUtil>(true).Create(directory, cancellationToken: cancellationToken);
         try
         {
             string path = Path.Combine(directory, "api.json");
@@ -80,14 +81,14 @@ public sealed class OpenApiPremergeTests(Host host) : HostedUnitTest(host)
             await Assert.That(schemas["Container"]!["example"]!["$ref"]!.GetValue<string>()).IsEqualTo("literal-payload");
             await Assert.That(await Resolve<IFileUtil>(true).Read(dependencyPath, cancellationToken: cancellationToken)).IsEqualTo(dependency);
         }
-        finally { Directory.Delete(directory, true); }
+        finally { await Resolve<IDirectoryUtil>(true).Delete(directory); }
     }
 
     [Test]
     public async ValueTask Fix_rejects_missing_dependency_schema_without_replacing_output(CancellationToken cancellationToken)
     {
         string directory = Path.Combine(Path.GetTempPath(), "fix-premerge-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(directory);
+        await Resolve<IDirectoryUtil>(true).Create(directory, cancellationToken: cancellationToken);
         try
         {
             string source = Path.Combine(directory, "api.json");
@@ -104,6 +105,6 @@ public sealed class OpenApiPremergeTests(Host host) : HostedUnitTest(host)
             await Assert.That(rejected).IsTrue();
             await Assert.That(await Resolve<IFileUtil>(true).Read(target, cancellationToken: cancellationToken)).IsEqualTo("existing output");
         }
-        finally { Directory.Delete(directory, true); }
+        finally { await Resolve<IDirectoryUtil>(true).Delete(directory); }
     }
 }

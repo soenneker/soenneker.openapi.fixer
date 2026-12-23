@@ -10,12 +10,12 @@ namespace Soenneker.OpenApi.Fixer;
 
 public sealed partial class OpenApiFixer
 {
-    private static async ValueTask<HashSet<string>> ReadGeneratedFactorySchemas(string root, CancellationToken ct)
+    private async ValueTask<HashSet<string>> ReadGeneratedFactorySchemas(string root, CancellationToken ct)
     {
         var names = new HashSet<string>(StringComparer.Ordinal);
         string lockPath = Path.Combine(root, "kiota-lock.json");
-        if (!File.Exists(lockPath)) return names;
-        JsonNode? configuration = JsonNode.Parse(await File.ReadAllTextAsync(lockPath, ct));
+        if (!await _fileUtil.Exists(lockPath, ct)) return names;
+        JsonNode? configuration = JsonNode.Parse(await _fileUtil.Read(lockPath, cancellationToken: ct));
         string? location = configuration?["descriptionLocation"]?.GetValue<string>();
         if (string.IsNullOrWhiteSpace(location)) return names;
         string path;
@@ -25,11 +25,11 @@ public sealed partial class OpenApiFixer
             path = uri.LocalPath;
         }
         else path = Path.GetFullPath(Path.Combine(root, location));
-        if (!File.Exists(path)) return names;
+        if (!await _fileUtil.Exists(path, ct)) return names;
         // These metadata repairs consume the fixer's JSON output; raw YAML has no fixer annotations.
         if (Path.GetExtension(path).Equals(".yaml", StringComparison.OrdinalIgnoreCase) ||
             Path.GetExtension(path).Equals(".yml", StringComparison.OrdinalIgnoreCase)) return names;
-        JsonNode? document = JsonNode.Parse(await File.ReadAllTextAsync(path, ct));
+        JsonNode? document = JsonNode.Parse(await _fileUtil.Read(path, cancellationToken: ct));
         if (document?["components"]?["schemas"] is not JsonObject schemas) return names;
         foreach ((string name, JsonNode? schema) in schemas)
             if (schema is JsonObject obj && obj["discriminator"] == null && obj["anyOf"] == null && obj["oneOf"] == null && obj["$ref"] == null)

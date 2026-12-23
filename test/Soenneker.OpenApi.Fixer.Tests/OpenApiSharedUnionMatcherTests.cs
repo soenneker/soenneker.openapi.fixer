@@ -1,3 +1,5 @@
+using Soenneker.Utils.Directory.Abstract;
+using Soenneker.Utils.File.Abstract;
 using System;
 using System.IO;
 using System.Linq;
@@ -19,10 +21,10 @@ public sealed class OpenApiSharedUnionMatcherTests(Host host) : HostedUnitTest(h
     public async ValueTask Repeated_repairs_and_new_wrappers_share_one_graph(CancellationToken ct)
     {
         string root = Path.Combine(Path.GetTempPath(), "shared-union-" + Guid.NewGuid());
-        Directory.CreateDirectory(root);
+        await Resolve<IDirectoryUtil>(true).Create(root, cancellationToken: ct);
         try
         {
-            await File.WriteAllTextAsync(Path.Combine(root, "fixed.json"), """
+            await Resolve<IFileUtil>(true).Write(Path.Combine(root, "fixed.json"), """
                 {"components":{"schemas":{
                   "First":{"anyOf":[{"$ref":"#/components/schemas/Left"},{"$ref":"#/components/schemas/Right"}]},
                   "Second":{"anyOf":[{"$ref":"#/components/schemas/Right"},{"$ref":"#/components/schemas/Left"}]},
@@ -30,33 +32,33 @@ public sealed class OpenApiSharedUnionMatcherTests(Host host) : HostedUnitTest(h
                   "Right":{"type":"object","required":["right"],"properties":{"child":{"$ref":"#/components/schemas/Shared"}}},
                   "Shared":{"type":"object","properties":{"next":{"$ref":"#/components/schemas/Shared"}}}
                 }}}
-                """, ct);
-            await File.WriteAllTextAsync(Path.Combine(root, "kiota-lock.json"), """{"descriptionLocation":"fixed.json"}""", ct);
+                """, cancellationToken: ct);
+            await Resolve<IFileUtil>(true).Write(Path.Combine(root, "kiota-lock.json"), """{"descriptionLocation":"fixed.json"}""", cancellationToken: ct);
             string first = Path.Combine(root, "First.cs");
             string second = Path.Combine(root, "Second.cs");
             string helper = Path.Combine(root, "OpenApiUnionMatchers.cs");
-            await File.WriteAllTextAsync(first, Wrapper("First"), ct);
+            await Resolve<IFileUtil>(true).Write(first, Wrapper("First"), cancellationToken: ct);
             IOpenApiFixer fixer = Resolve<IOpenApiFixer>(true);
             await fixer.SanitizeGeneratedEnumMembers(root, ct);
-            string firstSource = await File.ReadAllTextAsync(first, ct);
-            string firstHelper = await File.ReadAllTextAsync(helper, ct);
+            string firstSource = await Resolve<IFileUtil>(true).Read(first, cancellationToken: ct);
+            string firstHelper = await Resolve<IFileUtil>(true).Read(helper, cancellationToken: ct);
             await Assert.That(firstSource).DoesNotContain("int remaining");
             await Assert.That(firstSource).Contains("OpenApiUnionMatchers.MatchSchema");
             await Assert.That(firstHelper.Split("private static bool? MatchSchema").Length - 1).IsEqualTo(3);
 
-            await File.WriteAllTextAsync(second, Wrapper("Second"), ct);
+            await Resolve<IFileUtil>(true).Write(second, Wrapper("Second"), cancellationToken: ct);
             await fixer.SanitizeGeneratedEnumMembers(root, ct);
-            string secondSource = await File.ReadAllTextAsync(second, ct);
-            await Assert.That(await File.ReadAllTextAsync(first, ct)).IsEqualTo(firstSource);
-            await Assert.That(await File.ReadAllTextAsync(helper, ct)).IsEqualTo(firstHelper);
+            string secondSource = await Resolve<IFileUtil>(true).Read(second, cancellationToken: ct);
+            await Assert.That(await Resolve<IFileUtil>(true).Read(first, cancellationToken: ct)).IsEqualTo(firstSource);
+            await Assert.That(await Resolve<IFileUtil>(true).Read(helper, cancellationToken: ct)).IsEqualTo(firstHelper);
 
             // A missing helper must be reconstructed even if every factory is already repaired.
-            File.Delete(helper);
+            await Resolve<IFileUtil>(true).Delete(helper, cancellationToken: ct);
             await fixer.SanitizeGeneratedEnumMembers(root, ct);
-            await Assert.That(await File.ReadAllTextAsync(helper, ct)).IsEqualTo(firstHelper);
-            await Assert.That(await File.ReadAllTextAsync(second, ct)).IsEqualTo(secondSource);
+            await Assert.That(await Resolve<IFileUtil>(true).Read(helper, cancellationToken: ct)).IsEqualTo(firstHelper);
+            await Assert.That(await Resolve<IFileUtil>(true).Read(second, cancellationToken: ct)).IsEqualTo(secondSource);
         }
-        finally { Directory.Delete(root, true); }
+        finally { await Resolve<IDirectoryUtil>(true).Delete(root); }
     }
 
     [Test]

@@ -1,3 +1,4 @@
+using Soenneker.Utils.Directory.Abstract;
 using Soenneker.Utils.File.Abstract;
 using System;
 using System.IO;
@@ -20,7 +21,7 @@ public sealed class OpenApiOperationLinkTests(Host host) : HostedUnitTest(host)
     public async ValueTask FixOperationLinks_resolves_only_unambiguous_targets_and_preserves_payloads(string scenario, CancellationToken cancellationToken)
     {
         string directory = Path.Combine(Path.GetTempPath(), "operation-links-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(directory);
+        await Resolve<IDirectoryUtil>(true).Create(directory, cancellationToken: cancellationToken);
         try
         {
             JsonObject source = JsonNode.Parse("""
@@ -37,7 +38,7 @@ public sealed class OpenApiOperationLinkTests(Host host) : HostedUnitTest(host)
             const string target = """{"openapi":"3.1.0","paths":{"/vectors/upsert":{"post":{"operationId":"upsert","responses":{"200":{"description":"OK"}}}}}}""";
             if (scenario != "missing")
             {
-                Directory.CreateDirectory(Path.Combine(directory, "data files"));
+                await Resolve<IDirectoryUtil>(true).Create(Path.Combine(directory, "data files"), cancellationToken: cancellationToken);
                 await Resolve<IFileUtil>(true).Write(Path.Combine(directory, "data files", "data.json"), target, cancellationToken: cancellationToken);
             }
             if (scenario is "ambiguous" or "local")
@@ -68,7 +69,7 @@ public sealed class OpenApiOperationLinkTests(Host host) : HostedUnitTest(host)
         }
         finally
         {
-            Directory.Delete(directory, recursive: true);
+            await Resolve<IDirectoryUtil>(true).Delete(directory);
         }
     }
 
@@ -76,7 +77,7 @@ public sealed class OpenApiOperationLinkTests(Host host) : HostedUnitTest(host)
     public async ValueTask FixOperationLinks_removes_all_six_stale_Pinecone_links_without_guessing_renamed_operations(CancellationToken cancellationToken)
     {
         string directory = Path.Combine(Path.GetTempPath(), "pinecone-links-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(directory);
+        await Resolve<IDirectoryUtil>(true).Create(directory, cancellationToken: cancellationToken);
         try
         {
             const string control = """
@@ -95,7 +96,7 @@ public sealed class OpenApiOperationLinkTests(Host host) : HostedUnitTest(host)
         }
         finally
         {
-            Directory.Delete(directory, recursive: true);
+            await Resolve<IDirectoryUtil>(true).Delete(directory);
         }
     }
 }

@@ -1,3 +1,4 @@
+using Soenneker.Utils.File.Abstract;
 using System;
 using System.IO;
 using System.Text.Json.Nodes;
@@ -20,9 +21,9 @@ public sealed class OpenApiStripeCustomerUnionTests(Host host) : HostedUnitTest(
         try
         {
             await Resolve<IOpenApiFixer>(true).Fix(input, output);
-            schemas = JsonNode.Parse(await File.ReadAllTextAsync(output))!["components"]!["schemas"]!.AsObject();
+            schemas = JsonNode.Parse(await Resolve<IFileUtil>(true).Read(output))!["components"]!["schemas"]!.AsObject();
         }
-        finally { if (File.Exists(output)) File.Delete(output); }
+        finally { if (await Resolve<IFileUtil>(true).Exists(output)) await Resolve<IFileUtil>(true).Delete(output); }
         var active = GeneratedUnionRuntimeCompiler.Matcher(schemas["Customer"]!.AsObject(), schemas);
         var deleted = GeneratedUnionRuntimeCompiler.Matcher(schemas["DeletedCustomer"]!.AsObject(), schemas);
         const string customer = """

@@ -1,3 +1,5 @@
+using Soenneker.Utils.Directory.Abstract;
+using Soenneker.Utils.File.Abstract;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
@@ -19,13 +21,13 @@ public sealed class OpenApiGeneratedFormTests : HostedUnitTest
     public async ValueTask Repairs_match_route_and_method_preserve_json_and_are_idempotent(bool projected, CancellationToken ct)
     {
         string root = Path.Combine(Path.GetTempPath(), System.Guid.NewGuid().ToString());
-        Directory.CreateDirectory(root);
+        await Resolve<IDirectoryUtil>(true).Create(root, cancellationToken: ct);
         try
         {
-            await File.WriteAllTextAsync(Path.Combine(root, "fixed.json"), """
+            await Resolve<IFileUtil>(true).Write(Path.Combine(root, "fixed.json"), """
             {"paths":{"/things/{id}":{"post":{"requestBody":{"content":{"application/x-www-form-urlencoded":{"schema":{"type":"object"},"encoding":{"data":{"style":"deepObject","explode":true}}}}}},"patch":{"requestBody":{"content":{"application/json":{"schema":{"type":"object"}}}}}}}}
-            """, ct);
-            await File.WriteAllTextAsync(Path.Combine(root, "kiota-lock.json"), """{"descriptionLocation":"fixed.json"}""", ct);
+            """, cancellationToken: ct);
+            await Resolve<IFileUtil>(true).Write(Path.Combine(root, "kiota-lock.json"), """{"descriptionLocation":"fixed.json"}""", cancellationToken: ct);
             string source = """
             [GeneratedCode("Kiota", "1.0.0")]
             public class ItemRequestBuilder
@@ -46,29 +48,29 @@ public sealed class OpenApiGeneratedFormTests : HostedUnitTest
             if (projected)
             {
                 string specPath = Path.Combine(root, "fixed.json");
-                JsonNode spec = JsonNode.Parse(await File.ReadAllTextAsync(specPath, ct))!;
+                JsonNode spec = JsonNode.Parse(await Resolve<IFileUtil>(true).Read(specPath, cancellationToken: ct))!;
                 JsonNode body = spec["paths"]!["/things/{id}"]!["post"]!["requestBody"]!;
                 JsonNode form = body["content"]!["application/x-www-form-urlencoded"]!;
                 body["x-client-original-form-content"] = form.DeepClone();
                 body["content"] = new JsonObject { ["application/json"] = form.DeepClone() };
-                await File.WriteAllTextAsync(specPath, spec.ToJsonString(), ct);
+                await Resolve<IFileUtil>(true).Write(specPath, spec.ToJsonString(), cancellationToken: ct);
                 source = source.Replace("application/x-www-form-urlencoded", "application/json");
             }
             string file = Path.Combine(root, "ItemRequestBuilder.cs");
-            await File.WriteAllTextAsync(file, source, ct);
-            await File.WriteAllTextAsync(Path.Combine(root, "OtherRequestBuilder.cs"), source.Replace("/things/", "/other/"), ct);
-            await File.WriteAllTextAsync(Path.Combine(root, "HandwrittenRequestBuilder.cs"), source.Replace("[GeneratedCode(\"Kiota\", \"1.0.0\")]", ""), ct);
+            await Resolve<IFileUtil>(true).Write(file, source, cancellationToken: ct);
+            await Resolve<IFileUtil>(true).Write(Path.Combine(root, "OtherRequestBuilder.cs"), source.Replace("/things/", "/other/"), cancellationToken: ct);
+            await Resolve<IFileUtil>(true).Write(Path.Combine(root, "HandwrittenRequestBuilder.cs"), source.Replace("[GeneratedCode(\"Kiota\", \"1.0.0\")]", ""), cancellationToken: ct);
             await _fixer.SanitizeGeneratedEnumMembers(root, ct);
-            string result = await File.ReadAllTextAsync(file, ct);
+            string result = await Resolve<IFileUtil>(true).Read(file, cancellationToken: ct);
             await Assert.That(result).Contains("OpenApiFormSerializer.SetContent(requestInfo, body,");
             await Assert.That(result).Contains("deepObject");
             await Assert.That(result).Contains("SetContentFromParsable(RequestAdapter, \"application/json\", body)");
-            await Assert.That(await File.ReadAllTextAsync(Path.Combine(root, "OtherRequestBuilder.cs"), ct)).IsEqualTo(source.Replace("/things/", "/other/"));
-            await Assert.That((await File.ReadAllTextAsync(Path.Combine(root, "HandwrittenRequestBuilder.cs"), ct)).Contains("OpenApiFormSerializer")).IsFalse();
-            await Assert.That(File.Exists(Path.Combine(root, "Serialization", "OpenApiFormSerializer.cs"))).IsTrue();
+            await Assert.That(await Resolve<IFileUtil>(true).Read(Path.Combine(root, "OtherRequestBuilder.cs"), cancellationToken: ct)).IsEqualTo(source.Replace("/things/", "/other/"));
+            await Assert.That((await Resolve<IFileUtil>(true).Read(Path.Combine(root, "HandwrittenRequestBuilder.cs"), cancellationToken: ct)).Contains("OpenApiFormSerializer")).IsFalse();
+            await Assert.That(await Resolve<IFileUtil>(true).Exists(Path.Combine(root, "Serialization", "OpenApiFormSerializer.cs"), ct)).IsTrue();
             await _fixer.SanitizeGeneratedEnumMembers(root, ct);
-            await Assert.That(await File.ReadAllTextAsync(file, ct)).IsEqualTo(result);
+            await Assert.That(await Resolve<IFileUtil>(true).Read(file, cancellationToken: ct)).IsEqualTo(result);
         }
-        finally { Directory.Delete(root, true); }
+        finally { await Resolve<IDirectoryUtil>(true).Delete(root); }
     }
 }

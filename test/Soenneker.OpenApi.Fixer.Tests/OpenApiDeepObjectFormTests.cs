@@ -1,3 +1,4 @@
+using Soenneker.Utils.File.Abstract;
 using System.IO;
 using System.Linq;
 using System.Text.Json.Nodes;
@@ -108,10 +109,10 @@ public sealed class OpenApiDeepObjectFormTests : HostedUnitTest
         string source = Path.GetTempFileName(), target = Path.GetTempFileName();
         try
         {
-            await File.WriteAllTextAsync(source, document.ToJsonString(), ct);
+            await Resolve<IFileUtil>(true).Write(source, document.ToJsonString(), cancellationToken: ct);
             await _fixer.Fix(source, target, ct);
-            return JsonNode.Parse(await File.ReadAllTextAsync(target, ct))!.AsObject();
+            return JsonNode.Parse(await Resolve<IFileUtil>(true).Read(target, cancellationToken: ct))!.AsObject();
         }
-        finally { File.Delete(source); File.Delete(target); }
+        finally { await Resolve<IFileUtil>(true).Delete(source); await Resolve<IFileUtil>(true).Delete(target); }
     }
 }

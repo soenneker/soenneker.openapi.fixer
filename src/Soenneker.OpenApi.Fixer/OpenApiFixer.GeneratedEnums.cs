@@ -288,7 +288,7 @@ public sealed partial class OpenApiFixer
         }
 
         if (unionMatchers != null)
-            await File.WriteAllTextAsync(Path.Combine(generatedRoot, "OpenApiUnionMatchers.cs"), unionMatchers.BuildSource(), cancellationToken);
+            await _fileUtil.Write(Path.Combine(generatedRoot, "OpenApiUnionMatchers.cs"), unionMatchers.BuildSource(), cancellationToken: cancellationToken);
 
         foreach ((string filePath, string contents) in generatedFiles)
         {

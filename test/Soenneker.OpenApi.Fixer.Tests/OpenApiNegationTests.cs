@@ -1,3 +1,5 @@
+using Soenneker.Utils.Directory.Abstract;
+using Soenneker.Utils.File.Abstract;
 using System;
 using System.IO;
 using System.Text.Json.Nodes;
@@ -51,7 +53,7 @@ public sealed class OpenApiNegationTests(Host host) : HostedUnitTest(host)
     private async ValueTask<JsonObject> Fix(string version, string schemas, CancellationToken cancellationToken)
     {
         string directory = Path.Combine(Path.GetTempPath(), $"fix-negation-{Guid.NewGuid()}");
-        Directory.CreateDirectory(directory);
+        await Resolve<IDirectoryUtil>(true).Create(directory, cancellationToken: cancellationToken);
         try
         {
             string path = Path.Combine(directory, "api.json");
@@ -62,13 +64,13 @@ public sealed class OpenApiNegationTests(Host host) : HostedUnitTest(host)
                 ["paths"] = new JsonObject(),
                 ["components"] = new JsonObject { ["schemas"] = JsonNode.Parse(schemas) }
             };
-            await File.WriteAllTextAsync(path, root.ToJsonString(), cancellationToken);
+            await Resolve<IFileUtil>(true).Write(path, root.ToJsonString(), cancellationToken: cancellationToken);
             await Resolve<IOpenApiFixer>(true).Fix(path, path, cancellationToken);
-            return JsonNode.Parse(await File.ReadAllTextAsync(path, cancellationToken))!.AsObject();
+            return JsonNode.Parse(await Resolve<IFileUtil>(true).Read(path, cancellationToken: cancellationToken))!.AsObject();
         }
         finally
         {
-            Directory.Delete(directory, true);
+            await Resolve<IDirectoryUtil>(true).Delete(directory);
         }
     }
 }

@@ -1,3 +1,6 @@
+using Soenneker.Utils.Path;
+using Microsoft.Extensions.Logging.Abstractions;
+using Soenneker.Utils.Directory.Abstract;
 using System;
 using System.IO;
 using System.Linq;
@@ -13,6 +16,8 @@ namespace Soenneker.OpenApi.Fixer.Tests;
 
 public sealed class OpenApiGeneratedUnionRuntimeTests
 {
+    private static readonly IDirectoryUtil _directories = new Soenneker.Utils.Directory.DirectoryUtil(new PathUtil(), NullLogger<Soenneker.Utils.Directory.DirectoryUtil>.Instance);
+
     [Test]
     public async ValueTask Generated_wrapper_selects_only_a_known_unique_match_and_round_trips_unknown_payloads()
     {
@@ -56,14 +61,14 @@ public sealed class OpenApiGeneratedUnionRuntimeTests
         var matchers = new GeneratedUnionMatcherWriter(schemas);
         string source = (string)typeof(OpenApiFixer).GetMethod("RepairGeneratedUnionFactories", BindingFlags.NonPublic | BindingFlags.Static)!.Invoke(null, [Source, schemas, matchers])!;
         string directory = Path.Combine(Path.GetTempPath(), $"union-runtime-{Guid.NewGuid()}");
-        Directory.CreateDirectory(directory);
+        await _directories.Create(directory);
         try
         {
             await (ValueTask)typeof(OpenApiFixer).GetMethod("WriteGeneratedUnionSupport", BindingFlags.NonPublic | BindingFlags.Static)!.Invoke(null, [directory, CancellationToken.None])!;
             string[] support = Directory.GetFiles(directory, "*.cs").Select(File.ReadAllText).ToArray();
             return GeneratedUnionRuntimeCompiler.Compile(support.Append(source).Append(matchers.BuildSource()).ToArray()).GetType("Models.Choice")!;
         }
-        finally { Directory.Delete(directory, true); }
+        finally { await _directories.Delete(directory); }
     }
 
     private const string Source = """

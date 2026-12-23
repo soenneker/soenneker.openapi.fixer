@@ -12,17 +12,17 @@ namespace Soenneker.OpenApi.Fixer;
 
 public sealed partial class OpenApiFixer
 {
-    private static async ValueTask<OpenApiGeneratedRouteMetadata> ReadGeneratedServiceRoutes(string root, CancellationToken ct)
+    private async ValueTask<OpenApiGeneratedRouteMetadata> ReadGeneratedServiceRoutes(string root, CancellationToken ct)
     {
         var result = new OpenApiGeneratedRouteMetadata();
         string lockFile = Path.Combine(root, "kiota-lock.json");
-        if (!File.Exists(lockFile)) return result;
-        string? location = JsonNode.Parse(await File.ReadAllTextAsync(lockFile, ct))?["descriptionLocation"]?.GetValue<string>();
+        if (!await _fileUtil.Exists(lockFile, ct)) return result;
+        string? location = JsonNode.Parse(await _fileUtil.Read(lockFile, cancellationToken: ct))?["descriptionLocation"]?.GetValue<string>();
         if (string.IsNullOrWhiteSpace(location)) return result;
         if (Uri.TryCreate(location, UriKind.Absolute, out Uri? uri) && !uri.IsFile) return result;
         string path = uri?.IsFile == true ? uri.LocalPath : Path.GetFullPath(Path.Combine(root, location));
-        if (!File.Exists(path) || !Path.GetExtension(path).Equals(".json", StringComparison.OrdinalIgnoreCase)) return result;
-        JsonNode document = JsonNode.Parse(await File.ReadAllTextAsync(path, ct))!;
+        if (!await _fileUtil.Exists(path, ct) || !Path.GetExtension(path).Equals(".json", StringComparison.OrdinalIgnoreCase)) return result;
+        JsonNode document = JsonNode.Parse(await _fileUtil.Read(path, cancellationToken: ct))!;
         string? Server(JsonNode? servers)
         {
             if (servers is not JsonArray array) return null;
@@ -122,7 +122,7 @@ public sealed partial class OpenApiFixer
         return source;
     }
 
-    private static async ValueTask WriteGeneratedServiceRoutes(string root, OpenApiGeneratedRouteMetadata metadata, CancellationToken ct)
+    private async ValueTask WriteGeneratedServiceRoutes(string root, OpenApiGeneratedRouteMetadata metadata, CancellationToken ct)
     {
         if (metadata.Routes.Count == 0) return;
         string known = string.Join(", ", metadata.Servers.Order(StringComparer.Ordinal).Select(value => JsonSerializer.Serialize(value, GeneratedCodeJsonContext.Default.String)));
@@ -147,6 +147,6 @@ public sealed partial class OpenApiFixer
                 }
             }
             """;
-        await File.WriteAllTextAsync(Path.Combine(root, "OpenApiServiceRoutes.cs"), source.Replace("KNOWN_SERVERS", known, StringComparison.Ordinal), ct);
+        await _fileUtil.Write(Path.Combine(root, "OpenApiServiceRoutes.cs"), source.Replace("KNOWN_SERVERS", known, StringComparison.Ordinal), cancellationToken: ct);
     }
 }

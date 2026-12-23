@@ -1,3 +1,8 @@
+using Soenneker.Utils.Path;
+using Soenneker.Utils.Directory.Abstract;
+using Soenneker.Utils.MemoryStream;
+using Microsoft.Extensions.Logging.Abstractions;
+using Soenneker.Utils.File.Abstract;
 using System;
 using System.IO;
 using System.Linq;
@@ -14,6 +19,10 @@ namespace Soenneker.OpenApi.Fixer.Tests;
 
 public sealed class OpenApiProviderCompatibilityTests
 {
+    private static readonly IDirectoryUtil _directories = new Soenneker.Utils.Directory.DirectoryUtil(new PathUtil(), NullLogger<Soenneker.Utils.Directory.DirectoryUtil>.Instance);
+
+    private static readonly IFileUtil _files = new Soenneker.Utils.File.FileUtil(NullLogger<Soenneker.Utils.File.FileUtil>.Instance, new MemoryStreamUtil());
+
     [Test]
     public async ValueTask Unresolved_server_defaults_remain_explicit_and_payloads_are_untouched()
     {
@@ -161,11 +170,11 @@ public sealed class OpenApiProviderCompatibilityTests
         string source = (string)typeof(OpenApiFixer).GetMethod("RepairGeneratedRawError", BindingFlags.Static | BindingFlags.NonPublic)!.Invoke(null,
             ["namespace Models { public partial class " + name + " {} }", schemas])!;
         string directory = Path.Combine(Path.GetTempPath(), "raw-error-" + Guid.NewGuid());
-        Directory.CreateDirectory(directory);
+        await _directories.Create(directory);
         try
         {
             await (ValueTask)typeof(OpenApiFixer).GetMethod("WriteGeneratedErrorSupport", BindingFlags.Static | BindingFlags.NonPublic)!.Invoke(null, [directory, CancellationToken.None])!;
-            Type type = GeneratedUnionRuntimeCompiler.Compile([source, await File.ReadAllTextAsync(Path.Combine(directory, "OpenApiRawError.cs"))]).GetType("Models." + name)!;
+            Type type = GeneratedUnionRuntimeCompiler.Compile([source, await _files.Read(Path.Combine(directory, "OpenApiRawError.cs"))]).GetType("Models." + name)!;
             foreach (string payload in new[] { "\"Ratelimited\"", "[{\"code\":1}]", "{\"future\":true}" })
             {
                 using JsonDocument document = JsonDocument.Parse(payload);
@@ -178,27 +187,27 @@ public sealed class OpenApiProviderCompatibilityTests
                 await Assert.That(JsonNode.DeepEquals(JsonNode.Parse(payload), JsonNode.Parse(await reader.ReadToEndAsync()))).IsTrue();
             }
         }
-        finally { Directory.Delete(directory, true); }
+        finally { await _directories.Delete(directory); }
     }
 
     [Test]
     public async ValueTask Plain_text_error_factory_preserves_payload_and_success_primitives()
     {
         string directory = Path.Combine(Path.GetTempPath(), "text-error-" + Guid.NewGuid());
-        Directory.CreateDirectory(directory);
+        await _directories.Create(directory);
         try
         {
             var schemas = JsonNode.Parse("""{"Failure":{"x-client-raw-error-schema":{"type":"string"},"x-client-raw-error-media-type":"text/plain"}}""")!.AsObject();
             string model = (string)typeof(OpenApiFixer).GetMethod("RepairGeneratedRawError", BindingFlags.Static | BindingFlags.NonPublic)!
                 .Invoke(null, ["namespace Models { public partial class Failure {} }", schemas])!;
             string client = Path.Combine(directory, "ApiClient.cs");
-            await File.WriteAllTextAsync(client, "[GeneratedCode(\"Kiota\", \"1\")] ApiClientBuilder.RegisterDefaultDeserializer<TextParseNodeFactory>();");
+            await _files.Write(client, "[GeneratedCode(\"Kiota\", \"1\")] ApiClientBuilder.RegisterDefaultDeserializer<TextParseNodeFactory>();");
             await (ValueTask)typeof(OpenApiFixer).GetMethod("WriteGeneratedErrorSupport", BindingFlags.Static | BindingFlags.NonPublic)!.Invoke(null, [directory, CancellationToken.None])!;
             await (ValueTask)typeof(OpenApiFixer).GetMethod("RepairGeneratedTextErrors", BindingFlags.Static | BindingFlags.NonPublic)!.Invoke(null, [directory, schemas, CancellationToken.None])!;
-            string repaired = await File.ReadAllTextAsync(client);
+            string repaired = await _files.Read(client);
             await Assert.That(repaired).Contains("OpenApiTextParseNodeFactory.Register()");
             await (ValueTask)typeof(OpenApiFixer).GetMethod("RepairGeneratedTextErrors", BindingFlags.Static | BindingFlags.NonPublic)!.Invoke(null, [directory, schemas, CancellationToken.None])!;
-            await Assert.That(await File.ReadAllTextAsync(client)).IsEqualTo(repaired);
+            await Assert.That(await _files.Read(client)).IsEqualTo(repaired);
             Assembly assembly = GeneratedUnionRuntimeCompiler.Compile(Directory.GetFiles(directory, "*.cs").Where(f => f != client).Select(File.ReadAllText).Append(model).ToArray());
             var factory = (IParseNodeFactory)Activator.CreateInstance(assembly.GetType("Soenneker.OpenApi.Generated.OpenApiTextParseNodeFactory")!, true)!;
             const string text = "\"Authorization error\"\n";
@@ -211,7 +220,7 @@ public sealed class OpenApiProviderCompatibilityTests
             using var valueStream = new MemoryStream(System.Text.Encoding.UTF8.GetBytes("123"));
             await Assert.That((await factory.GetRootParseNodeAsync("text/plain", valueStream)).GetIntValue()).IsEqualTo(123);
         }
-        finally { Directory.Delete(directory, true); }
+        finally { await _directories.Delete(directory); }
     }
 
     [Test]

@@ -1,3 +1,6 @@
+using Soenneker.Utils.MemoryStream;
+using Microsoft.Extensions.Logging.Abstractions;
+using Soenneker.Utils.File.Abstract;
 using System;
 using System.Collections.Generic;
 using System.Reflection;
@@ -11,6 +14,8 @@ namespace Soenneker.OpenApi.Fixer.Tests;
 
 public sealed class OpenApiGeneratedServiceRouteTests
 {
+    private static readonly IFileUtil _files = new Soenneker.Utils.File.FileUtil(NullLogger<Soenneker.Utils.File.FileUtil>.Instance, new MemoryStreamUtil());
+
     [Test]
     public async ValueTask Parameter_suffix_routes_do_not_match_their_container_builder()
     {
@@ -62,8 +67,8 @@ public sealed class OpenApiGeneratedServiceRouteTests
         {
             JsonObject document = JsonNode.Parse("""{"paths":{"/namespace/items":{"get":{"x-client-original-path":"/items"}}}}""")!.AsObject();
             document["servers"] = new JsonArray(new JsonObject { ["url"] = server });
-            await File.WriteAllTextAsync(Path.Combine(root, "spec.json"), document.ToJsonString());
-            await File.WriteAllTextAsync(Path.Combine(root, "kiota-lock.json"), """{"descriptionLocation":"spec.json"}""");
+            await _files.Write(Path.Combine(root, "spec.json"), document.ToJsonString());
+            await _files.Write(Path.Combine(root, "kiota-lock.json"), """{"descriptionLocation":"spec.json"}""");
             object pending = typeof(OpenApiFixer).GetMethod("ReadGeneratedServiceRoutes", BindingFlags.Static | BindingFlags.NonPublic)!.Invoke(null, [root, CancellationToken.None])!;
             Task task = (Task)pending.GetType().GetMethod("AsTask")!.Invoke(pending, null)!;
             await task;

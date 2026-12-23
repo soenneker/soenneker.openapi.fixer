@@ -1,3 +1,4 @@
+using Soenneker.Utils.File.Abstract;
 using System.IO;
 using System.Text.Json.Nodes;
 using System.Threading;
@@ -212,7 +213,7 @@ public sealed class OpenApiCompositionRegressionTests : HostedUnitTest
         string target = Path.GetTempFileName();
         try
         {
-            await File.WriteAllTextAsync(source, """
+            await Resolve<IFileUtil>(true).Write(source, """
                 {"openapi":"3.0.3","info":{"title":"Errors","version":"1"},
                 "paths":{"/test":{"get":{"operationId":"getTest","responses":{
                   "422":{"description":"Invalid","content":{"application/json":{"schema":{"$ref":"#/components/schemas/ValidationFailure"}}}}
@@ -220,9 +221,9 @@ public sealed class OpenApiCompositionRegressionTests : HostedUnitTest
                   {"type":"object","required":["detail"],"properties":{"detail":{"type":"string"}}},
                   {"type":"object","required":["errors"],"properties":{"errors":{"type":"array","items":{"type":"string"}}}}
                 ]}}}}
-                """.Replace("anyOf", keyword), cancellationToken);
+                """.Replace("anyOf", keyword), cancellationToken: cancellationToken);
             await _fixer.Fix(source, target, cancellationToken);
-            JsonNode result = JsonNode.Parse(await File.ReadAllTextAsync(target, cancellationToken))!;
+            JsonNode result = JsonNode.Parse(await Resolve<IFileUtil>(true).Read(target, cancellationToken: cancellationToken))!;
             JsonNode response = result["paths"]!["/test"]!["get"]!["responses"]!["422"]!["content"]!["application/json"]!["schema"]!;
             JsonNode model = Resolve(result["components"]!["schemas"]!.AsObject(), response);
             await Assert.That(model["type"]!.GetValue<string>()).IsEqualTo("object");
@@ -232,8 +233,8 @@ public sealed class OpenApiCompositionRegressionTests : HostedUnitTest
         }
         finally
         {
-            File.Delete(source);
-            File.Delete(target);
+            await Resolve<IFileUtil>(true).Delete(source);
+            await Resolve<IFileUtil>(true).Delete(target);
         }
     }
 
@@ -278,14 +279,14 @@ public sealed class OpenApiCompositionRegressionTests : HostedUnitTest
                 ["paths"] = new JsonObject(),
                 ["components"] = new JsonObject { ["schemas"] = JsonNode.Parse(schemas) }
             };
-            await File.WriteAllTextAsync(source, document.ToJsonString(), cancellationToken);
+            await Resolve<IFileUtil>(true).Write(source, document.ToJsonString(), cancellationToken: cancellationToken);
             await _fixer.Fix(source, target, options, cancellationToken);
-            return JsonNode.Parse(await File.ReadAllTextAsync(target, cancellationToken))!["components"]!["schemas"]!.AsObject();
+            return JsonNode.Parse(await Resolve<IFileUtil>(true).Read(target, cancellationToken: cancellationToken))!["components"]!["schemas"]!.AsObject();
         }
         finally
         {
-            File.Delete(source);
-            File.Delete(target);
+            await Resolve<IFileUtil>(true).Delete(source);
+            await Resolve<IFileUtil>(true).Delete(target);
         }
     }
 
