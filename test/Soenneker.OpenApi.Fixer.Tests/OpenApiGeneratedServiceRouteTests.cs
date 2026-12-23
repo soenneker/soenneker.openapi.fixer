@@ -1,5 +1,5 @@
-using Soenneker.Utils.MemoryStream;
-using Microsoft.Extensions.Logging.Abstractions;
+using Soenneker.OpenApi.Fixer.Abstract;
+using Soenneker.Tests.HostedUnit;
 using Soenneker.Utils.File.Abstract;
 using System;
 using System.Collections.Generic;
@@ -12,9 +12,17 @@ using System.Threading.Tasks;
 
 namespace Soenneker.OpenApi.Fixer.Tests;
 
-public sealed class OpenApiGeneratedServiceRouteTests
+[ClassDataSource<Host>(Shared = SharedType.PerTestSession)]
+public sealed class OpenApiGeneratedServiceRouteTests : HostedUnitTest
 {
-    private static readonly IFileUtil _files = new Soenneker.Utils.File.FileUtil(NullLogger<Soenneker.Utils.File.FileUtil>.Instance, new MemoryStreamUtil());
+    private readonly OpenApiFixer _fixer;
+    private readonly IFileUtil _files;
+
+    public OpenApiGeneratedServiceRouteTests(Host host) : base(host)
+    {
+        _fixer = (OpenApiFixer)Resolve<IOpenApiFixer>(true);
+        _files = Resolve<IFileUtil>(true);
+    }
 
     [Test]
     public async ValueTask Parameter_suffix_routes_do_not_match_their_container_builder()
@@ -69,14 +77,9 @@ public sealed class OpenApiGeneratedServiceRouteTests
             document["servers"] = new JsonArray(new JsonObject { ["url"] = server });
             await _files.Write(Path.Combine(root, "spec.json"), document.ToJsonString());
             await _files.Write(Path.Combine(root, "kiota-lock.json"), """{"descriptionLocation":"spec.json"}""");
-            object pending = typeof(OpenApiFixer).GetMethod("ReadGeneratedServiceRoutes", BindingFlags.Static | BindingFlags.NonPublic)!.Invoke(null, [root, CancellationToken.None])!;
-            Task task = (Task)pending.GetType().GetMethod("AsTask")!.Invoke(pending, null)!;
-            await task;
-            object metadata = task.GetType().GetProperty("Result")!.GetValue(task)!;
-            Type type = metadata.GetType();
-            var routes = (Dictionary<string, Dictionary<string, (string Path, string Server)>>)type.GetProperty("Routes", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(metadata)!;
-            await Assert.That(routes["/namespace/items"]["GET"].Server).IsEqualTo(server);
-            await Assert.That(type.GetProperty("DefaultServer", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(metadata)).IsNull();
+            OpenApiGeneratedRouteMetadata metadata = await _fixer.ReadGeneratedServiceRoutes(root, CancellationToken.None);
+            await Assert.That(metadata.Routes["/namespace/items"]["GET"].Server).IsEqualTo(server);
+            await Assert.That(metadata.DefaultServer).IsNull();
         }
         finally { Directory.Delete(root, true); }
     }

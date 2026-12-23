@@ -1,5 +1,5 @@
-using Soenneker.Utils.Path;
-using Microsoft.Extensions.Logging.Abstractions;
+using Soenneker.OpenApi.Fixer.Abstract;
+using Soenneker.Tests.HostedUnit;
 using Soenneker.Utils.Directory.Abstract;
 using System;
 using System.IO;
@@ -14,9 +14,17 @@ using Microsoft.Kiota.Serialization.Json;
 
 namespace Soenneker.OpenApi.Fixer.Tests;
 
-public sealed class OpenApiGeneratedUnionRuntimeTests
+[ClassDataSource<Host>(Shared = SharedType.PerTestSession)]
+public sealed class OpenApiGeneratedUnionRuntimeTests : HostedUnitTest
 {
-    private static readonly IDirectoryUtil _directories = new Soenneker.Utils.Directory.DirectoryUtil(new PathUtil(), NullLogger<Soenneker.Utils.Directory.DirectoryUtil>.Instance);
+    private readonly OpenApiFixer _fixer;
+    private readonly IDirectoryUtil _directories;
+
+    public OpenApiGeneratedUnionRuntimeTests(Host host) : base(host)
+    {
+        _fixer = (OpenApiFixer)Resolve<IOpenApiFixer>(true);
+        _directories = Resolve<IDirectoryUtil>(true);
+    }
 
     [Test]
     public async ValueTask Generated_wrapper_selects_only_a_known_unique_match_and_round_trips_unknown_payloads()
@@ -56,7 +64,7 @@ public sealed class OpenApiGeneratedUnionRuntimeTests
         await Assert.That(JsonNode.DeepEquals(JsonNode.Parse(json), JsonNode.Parse(await reader.ReadToEndAsync()))).IsTrue();
     }
 
-    private static async ValueTask<Type> CompileWrapper(JsonObject schemas)
+    private async ValueTask<Type> CompileWrapper(JsonObject schemas)
     {
         var matchers = new GeneratedUnionMatcherWriter(schemas);
         string source = (string)typeof(OpenApiFixer).GetMethod("RepairGeneratedUnionFactories", BindingFlags.NonPublic | BindingFlags.Static)!.Invoke(null, [Source, schemas, matchers])!;
@@ -64,7 +72,7 @@ public sealed class OpenApiGeneratedUnionRuntimeTests
         await _directories.Create(directory);
         try
         {
-            await (ValueTask)typeof(OpenApiFixer).GetMethod("WriteGeneratedUnionSupport", BindingFlags.NonPublic | BindingFlags.Static)!.Invoke(null, [directory, CancellationToken.None])!;
+            await _fixer.WriteGeneratedUnionSupport(directory, CancellationToken.None);
             string[] support = Directory.GetFiles(directory, "*.cs").Select(File.ReadAllText).ToArray();
             return GeneratedUnionRuntimeCompiler.Compile(support.Append(source).Append(matchers.BuildSource()).ToArray()).GetType("Models.Choice")!;
         }

@@ -10,7 +10,7 @@ namespace Soenneker.OpenApi.Fixer;
 
 public sealed partial class OpenApiFixer
 {
-    private async ValueTask RepairGeneratedTextErrors(string root, JsonObject? schemas, CancellationToken ct)
+    internal async ValueTask RepairGeneratedTextErrors(string root, JsonObject? schemas, CancellationToken ct)
     {
         if (schemas == null || !schemas.Any(p => p.Value is JsonObject schema &&
                 schema["x-client-raw-error-media-type"]?.ToString().Equals("text/plain", StringComparison.OrdinalIgnoreCase) == true)) return;

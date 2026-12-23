@@ -12,7 +12,7 @@ namespace Soenneker.OpenApi.Fixer;
 
 public sealed partial class OpenApiFixer
 {
-    private async ValueTask<OpenApiGeneratedRouteMetadata> ReadGeneratedServiceRoutes(string root, CancellationToken ct)
+    internal async ValueTask<OpenApiGeneratedRouteMetadata> ReadGeneratedServiceRoutes(string root, CancellationToken ct)
     {
         var result = new OpenApiGeneratedRouteMetadata();
         string lockFile = Path.Combine(root, "kiota-lock.json");

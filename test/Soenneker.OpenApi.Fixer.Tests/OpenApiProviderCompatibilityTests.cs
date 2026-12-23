@@ -1,7 +1,6 @@
-using Soenneker.Utils.Path;
+using Soenneker.OpenApi.Fixer.Abstract;
+using Soenneker.Tests.HostedUnit;
 using Soenneker.Utils.Directory.Abstract;
-using Soenneker.Utils.MemoryStream;
-using Microsoft.Extensions.Logging.Abstractions;
 using Soenneker.Utils.File.Abstract;
 using System;
 using System.IO;
@@ -17,11 +16,19 @@ using Microsoft.Kiota.Serialization.Json;
 
 namespace Soenneker.OpenApi.Fixer.Tests;
 
-public sealed class OpenApiProviderCompatibilityTests
+[ClassDataSource<Host>(Shared = SharedType.PerTestSession)]
+public sealed class OpenApiProviderCompatibilityTests : HostedUnitTest
 {
-    private static readonly IDirectoryUtil _directories = new Soenneker.Utils.Directory.DirectoryUtil(new PathUtil(), NullLogger<Soenneker.Utils.Directory.DirectoryUtil>.Instance);
+    private readonly OpenApiFixer _fixer;
+    private readonly IDirectoryUtil _directories;
+    private readonly IFileUtil _files;
 
-    private static readonly IFileUtil _files = new Soenneker.Utils.File.FileUtil(NullLogger<Soenneker.Utils.File.FileUtil>.Instance, new MemoryStreamUtil());
+    public OpenApiProviderCompatibilityTests(Host host) : base(host)
+    {
+        _fixer = (OpenApiFixer)Resolve<IOpenApiFixer>(true);
+        _directories = Resolve<IDirectoryUtil>(true);
+        _files = Resolve<IFileUtil>(true);
+    }
 
     [Test]
     public async ValueTask Unresolved_server_defaults_remain_explicit_and_payloads_are_untouched()
@@ -173,7 +180,7 @@ public sealed class OpenApiProviderCompatibilityTests
         await _directories.Create(directory);
         try
         {
-            await (ValueTask)typeof(OpenApiFixer).GetMethod("WriteGeneratedErrorSupport", BindingFlags.Static | BindingFlags.NonPublic)!.Invoke(null, [directory, CancellationToken.None])!;
+            await _fixer.WriteGeneratedErrorSupport(directory, CancellationToken.None);
             Type type = GeneratedUnionRuntimeCompiler.Compile([source, await _files.Read(Path.Combine(directory, "OpenApiRawError.cs"))]).GetType("Models." + name)!;
             foreach (string payload in new[] { "\"Ratelimited\"", "[{\"code\":1}]", "{\"future\":true}" })
             {
@@ -202,11 +209,11 @@ public sealed class OpenApiProviderCompatibilityTests
                 .Invoke(null, ["namespace Models { public partial class Failure {} }", schemas])!;
             string client = Path.Combine(directory, "ApiClient.cs");
             await _files.Write(client, "[GeneratedCode(\"Kiota\", \"1\")] ApiClientBuilder.RegisterDefaultDeserializer<TextParseNodeFactory>();");
-            await (ValueTask)typeof(OpenApiFixer).GetMethod("WriteGeneratedErrorSupport", BindingFlags.Static | BindingFlags.NonPublic)!.Invoke(null, [directory, CancellationToken.None])!;
-            await (ValueTask)typeof(OpenApiFixer).GetMethod("RepairGeneratedTextErrors", BindingFlags.Static | BindingFlags.NonPublic)!.Invoke(null, [directory, schemas, CancellationToken.None])!;
+            await _fixer.WriteGeneratedErrorSupport(directory, CancellationToken.None);
+            await _fixer.RepairGeneratedTextErrors(directory, schemas, CancellationToken.None);
             string repaired = await _files.Read(client);
             await Assert.That(repaired).Contains("OpenApiTextParseNodeFactory.Register()");
-            await (ValueTask)typeof(OpenApiFixer).GetMethod("RepairGeneratedTextErrors", BindingFlags.Static | BindingFlags.NonPublic)!.Invoke(null, [directory, schemas, CancellationToken.None])!;
+            await _fixer.RepairGeneratedTextErrors(directory, schemas, CancellationToken.None);
             await Assert.That(await _files.Read(client)).IsEqualTo(repaired);
             Assembly assembly = GeneratedUnionRuntimeCompiler.Compile(Directory.GetFiles(directory, "*.cs").Where(f => f != client).Select(File.ReadAllText).Append(model).ToArray());
             var factory = (IParseNodeFactory)Activator.CreateInstance(assembly.GetType("Soenneker.OpenApi.Generated.OpenApiTextParseNodeFactory")!, true)!;
