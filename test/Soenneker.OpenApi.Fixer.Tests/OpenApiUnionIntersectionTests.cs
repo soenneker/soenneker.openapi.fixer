@@ -7,6 +7,56 @@ namespace Soenneker.OpenApi.Fixer.Tests;
 public sealed class OpenApiUnionIntersectionTests
 {
     [Test]
+    public async ValueTask Referenced_union_distributes_required_fields_without_changing_shared_models()
+    {
+        JsonNode root = JsonNode.Parse("""
+            {"components":{"schemas":{
+              "A":{"type":"object"},"B":{"type":"object"},
+              "Choice":{"oneOf":[{"$ref":"#/components/schemas/A"},{"$ref":"#/components/schemas/B"}]},
+              "Tool":{"type":"object","allOf":[{"$ref":"#/components/schemas/Choice"}],
+                      "properties":{"kind":{"type":"string"}},"required":["kind"]}
+            }}}
+            """)!;
+        JsonNode schemas = root["components"]!["schemas"]!;
+        JsonNode original = schemas["Choice"]!.DeepClone();
+        await Assert.That(OpenApiFixer.NormalizeReferencedUnionBases(root)).IsTrue();
+        JsonArray alternatives = schemas["Tool"]!["oneOf"]!.AsArray();
+        await Assert.That(alternatives.Count).IsEqualTo(2);
+        for (int i = 0; i < alternatives.Count; i++)
+        {
+            JsonNode parts = alternatives[i]!["allOf"]!;
+            await Assert.That(JsonNode.DeepEquals(parts[0], original["oneOf"]![i])).IsTrue();
+            await Assert.That(parts[1]!["required"]![0]!.GetValue<string>()).IsEqualTo("kind");
+            await Assert.That(parts[1]!["properties"]!["kind"]!["type"]!.GetValue<string>()).IsEqualTo("string");
+        }
+        await Assert.That(JsonNode.DeepEquals(original, schemas["Choice"])).IsTrue();
+        await Assert.That(OpenApiFixer.NormalizeReferencedUnionBases(root)).IsFalse();
+    }
+
+    [Test]
+    public async ValueTask Repeated_recursive_union_preserves_inline_docs_and_distinct_constraints()
+    {
+        JsonNode root = JsonNode.Parse("""
+            {"components":{"schemas":{
+              "Tree":{"anyOf":[{"$ref":"#/components/schemas/Group"},{"type":"string"}]},
+              "Group":{"type":"object","properties":{"children":{"type":"array","items":{"$ref":"#/components/schemas/Tree"}}}},
+              "Detail":{"type":"object","properties":{"children":{"type":"array","description":"Child nodes","items":{"$ref":"#/components/schemas/Tree"}}}},
+              "Filter":{"allOf":[{"$ref":"#/components/schemas/Tree"},{"description":"Nested filters",
+                "anyOf":[{"$ref":"#/components/schemas/Detail"},{"type":"string"}]}]}
+            }}}
+            """)!;
+        JsonNode schemas = root["components"]!["schemas"]!;
+        JsonObject children = schemas["Detail"]!["properties"]!["children"]!.AsObject();
+        children["minItems"] = 2;
+        await Assert.That(OpenApiFixer.NormalizeReferencedUnionBases(root)).IsFalse();
+        children.Remove("minItems");
+        await Assert.That(OpenApiFixer.NormalizeReferencedUnionBases(root)).IsTrue();
+        await Assert.That(schemas["Filter"]!["description"]!.GetValue<string>()).IsEqualTo("Nested filters");
+        await Assert.That(schemas["Filter"]!["anyOf"]![0]!["$ref"]!.GetValue<string>()).IsEqualTo("#/components/schemas/Detail");
+        await Assert.That(OpenApiFixer.NormalizeReferencedUnionBases(root)).IsFalse();
+    }
+
+    [Test]
     public async ValueTask Referenced_nested_intersections_converge_independent_of_component_order()
     {
         const string source = """

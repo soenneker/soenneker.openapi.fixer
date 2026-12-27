@@ -322,6 +322,7 @@ public sealed partial class OpenApiFixer : IOpenApiFixer
             if (options.ProjectTaggedObjectUnions) changed |= ProjectTaggedObjectUnionsCore(root);
             if (options.ProjectComplexFormRequests) changed |= ProjectComplexFormRequestsCore(root);
             changed |= NormalizeClientSchemaCleanupCore(root, options);
+            changed |= NormalizeReferencedUnionBases(root);
 
             string fullTargetPath = Path.GetFullPath(targetFilePath);
             string temporaryTargetPath = $"{fullTargetPath}.{Guid.NewGuid()}.tmp";

@@ -264,6 +264,7 @@ public sealed partial class OpenApiFixer
             sanitized = RepairGeneratedEmptyEnum(sanitized, unionSchemas, emptyEnums);
             sanitized = SanitizeGeneratedErrorMessageForContent(sanitized);
             sanitized = SanitizeGeneratedIndexerNames(sanitized);
+            sanitized = RepairGeneratedNumericProperties(sanitized);
             sanitized = RepairGeneratedRawError(sanitized, unionSchemas);
             sanitized = RepairGeneratedMissingFactories(sanitized, factorySchemas);
             sanitized = RepairGeneratedUntypedCollections(sanitized);

@@ -26,6 +26,8 @@ public sealed partial class OpenApiFixer
         source = Regex.Replace(source,
             @"GetCollectionOfPrimitiveValues<(?<type>(?:global::Microsoft\.Kiota\.Abstractions\.Serialization\.)?UntypedNode)>\(\)",
             "GetCollectionOfObjectValues<${type}>(${type}.CreateFromDiscriminatorValue)");
+        if (source.Contains("GetCollectionOfPrimitiveValues<double?>"))
+            source = Regex.Replace(source, @"(GetCollectionOfPrimitiveValues<double\?>\(\)\?\.AsList\(\)\s+is\s+)List<double>", "$1List<double?>");
         // Kiota treats byte[] as an unsupported primitive collection item. JSON represents
         // each binary value as a base64 string, just like GetByteArrayValue/WriteByteArrayValue.
         source = Regex.Replace(source, @"(?<node>\b\w+)\.GetCollectionOfPrimitiveValues<byte\[\]>\(\)",
