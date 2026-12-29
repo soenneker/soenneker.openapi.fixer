@@ -370,6 +370,9 @@ public sealed partial class OpenApiFixer : IOpenApiFixer
     {
         document.Info ??= new OpenApiInfo { Title = "OpenAPI", Version = "1.0.0" };
 
+        if (document.Info.Contact is { Email: not null } contact && string.IsNullOrWhiteSpace(contact.Email))
+            contact.Email = null;
+
         if (string.IsNullOrWhiteSpace(document.Info.Title))
         {
             document.Info.Title = "OpenAPI";

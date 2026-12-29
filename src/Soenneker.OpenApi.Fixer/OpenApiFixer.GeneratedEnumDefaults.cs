@@ -7,6 +7,8 @@ namespace Soenneker.OpenApi.Fixer;
 
 public sealed partial class OpenApiFixer
 {
+    private static readonly string[] _digitNames = ["Zero", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine"];
+
     private static void CollectGeneratedEnumDefaults(string source, Dictionary<string, string> replacements)
     {
         Match namespaceMatch = Regex.Match(source, @"(?m)^namespace\s+(?<name>[\w.]+)");
@@ -22,8 +24,13 @@ public sealed partial class OpenApiFixer
             string value = Regex.Unescape(member.Groups["value"].Value);
             if (value.Length == 0)
                 continue;
-            // Kiota emits defaults using the wire value with only its first letter capitalized.
-            string emittedName = char.ToUpperInvariant(value[0]) + value[1..];
+            // Kiota spells out leading digits in default assignments even when enum metadata renames the member.
+            int digits = 0;
+            while (digits < value.Length && char.IsAsciiDigit(value[digits]))
+                digits++;
+            string emittedName = digits == 0
+                ? char.ToUpperInvariant(value[0]) + value[1..]
+                : string.Concat(value.Take(digits).Select(c => _digitNames[c - '0'])) + value[digits..];
             if (IsValidEnumMemberIdentifier(emittedName) && !validMembers.Contains(emittedName))
                 replacements.TryAdd(prefix + emittedName, prefix + member.Groups["name"].Value.Trim());
         }

@@ -954,6 +954,9 @@ public sealed partial class OpenApiFixer
         raw = Preprocess(raw, options, out JsonNode? parsed);
         raw = await PrepareSchemasForReader(raw, parsed, Path.GetFullPath(path), cancellationToken);
         raw = ApplySchemaTypeOverrides(raw, options);
+        if (options?.PreserveKiotaPathVariants == true && JsonNode.Parse(raw) is JsonObject root &&
+            root["paths"] is JsonObject paths && PreserveKiotaPathVariants(paths))
+            raw = root.ToJsonString();
 
         return await _memoryStreamUtil.Get(raw, cancellationToken).NoSync();
     }

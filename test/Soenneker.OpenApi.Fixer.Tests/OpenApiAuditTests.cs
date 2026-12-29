@@ -340,6 +340,54 @@ public sealed class OpenApiAuditTests : HostedUnitTest
     }
 
     [Test]
+    public async ValueTask Blank_contact_emails_are_removed_without_losing_the_contact(CancellationToken ct)
+    {
+        string source = Path.GetTempFileName(), target = Path.GetTempFileName();
+        var files = Resolve<IFileUtil>(true);
+        try
+        {
+            await files.Write(source, """
+                {"openapi":"3.0.1","info":{"title":"Public data","version":"1","contact":{"name":"Publisher","email":""}},"paths":{}}
+                """, cancellationToken: ct);
+            await _fixer.Fix(source, target, ct);
+            JsonNode contact = JsonNode.Parse(await files.Read(target, cancellationToken: ct))!["info"]!["contact"]!;
+            await Assert.That(contact["name"]!.GetValue<string>()).IsEqualTo("Publisher");
+            await Assert.That(contact["email"]).IsNull();
+        }
+        finally { await files.Delete(source); await files.Delete(target); }
+    }
+
+    [Test]
+    public async ValueTask Kiota_path_variants_preserve_overloads_and_do_not_shadow_existing_routes(CancellationToken ct)
+    {
+        string source = Path.GetTempFileName(), target = Path.GetTempFileName();
+        var files = Resolve<IFileUtil>(true);
+        try
+        {
+            JsonObject paths = [];
+            foreach (string path in new[] { "/items/{id}.json", "/items/{id}.csv", "/items/by-id-json/{id}", "/orders/{account}", "/orders/{model}" })
+            {
+                string name = path.Split('{')[1].Split('}')[0];
+                paths[path] = JsonNode.Parse("""
+                    {"get":{"parameters":[{"name":"NAME","in":"path","required":true,"schema":{"type":"string"}}],"responses":{"200":{"description":"OK"}}}}
+                    """.Replace("NAME", name));
+            }
+            var input = new JsonObject { ["openapi"]="3.0.3", ["info"]=new JsonObject { ["title"]="Routes", ["version"]="1" }, ["paths"]=paths };
+            await files.Write(source, input.ToJsonString(), cancellationToken: ct);
+            var options = new OpenApiFixerOptions { PreserveKiotaPathVariants = true };
+            await _fixer.Fix(source, target, options, ct);
+            JsonObject result = JsonNode.Parse(await files.Read(target, cancellationToken: ct))!["paths"]!.AsObject();
+            await Assert.That(result.Count).IsEqualTo(5);
+            await Assert.That(result["/items/by-id-json/{id}"]!["x-client-original-path"]).IsNull();
+            foreach (string path in paths.Select(p => p.Key).Where(k => !k.Contains("by-id-json")))
+                await Assert.That(result.Any(p => p.Value!["x-client-original-path"]?.GetValue<string>() == path)).IsTrue();
+            await _fixer.Fix(target, source, options, ct);
+            await Assert.That(JsonNode.Parse(await files.Read(source, cancellationToken: ct))!["paths"]!.AsObject().Count).IsEqualTo(5);
+        }
+        finally { await files.Delete(source); await files.Delete(target); }
+    }
+
+    [Test]
     public async ValueTask Generated_enum_defaults_follow_wire_names_without_rewriting_existing_members(CancellationToken ct)
     {
         string directory = Path.Combine(Path.GetTempPath(), System.Guid.NewGuid().ToString());
@@ -359,6 +407,10 @@ public sealed class OpenApiAuditTests : HostedUnitTest
                     #pragma warning disable CS1591
                     DefaultValue,
                     #pragma warning restore CS1591
+                    [EnumMember(Value = "12M")]
+                    #pragma warning disable CS1591
+                    Value12M,
+                    #pragma warning restore CS1591
                 }
                 """, cancellationToken: ct);
             await Resolve<IFileUtil>(true).Write(modelFile, """
@@ -368,6 +420,7 @@ public sealed class OpenApiAuditTests : HostedUnitTest
                     public Model() {
                         Risk = Vendor.Models.Risk.UNKNOWN;
                         Fallback = global::Vendor.Models.Risk.Default;
+                        Period = global::Vendor.Models.Risk.OneTwoM;
                         Valid = Vendor.Models.Risk.Unknown;
                         Text = "Vendor.Models.Risk.UNKNOWN";
                     }
@@ -377,6 +430,7 @@ public sealed class OpenApiAuditTests : HostedUnitTest
             string result = await Resolve<IFileUtil>(true).Read(modelFile, cancellationToken: ct);
             await Assert.That(result).Contains("Risk = Vendor.Models.Risk.Unknown;");
             await Assert.That(result).Contains("Fallback = global::Vendor.Models.Risk.DefaultValue;");
+            await Assert.That(result).Contains("Period = global::Vendor.Models.Risk.Value12M;");
             await Assert.That(result).Contains("Valid = Vendor.Models.Risk.Unknown;");
             await Assert.That(result).Contains("Text = \"Vendor.Models.Risk.UNKNOWN\";");
             await _fixer.SanitizeGeneratedEnumMembers(directory, ct);

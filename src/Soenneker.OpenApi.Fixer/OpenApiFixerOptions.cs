@@ -9,6 +9,13 @@ namespace Soenneker.OpenApi.Fixer;
 public sealed class OpenApiFixerOptions
 {
     /// <summary>
+    /// Keeps overloaded operations separate when Kiota would combine paths differing only in parameter
+    /// names or literal file extensions. Uses generation aliases and requires RepairGeneratedClient
+    /// to restore the original request paths. Disabled by default.
+    /// </summary>
+    public bool PreserveKiotaPathVariants { get; set; }
+
+    /// <summary>
     /// Projects unions of objects with distinct required string tags into a discriminated class hierarchy.
     /// Uses dedicated derived schemas so models shared with other unions retain their original shape.
     /// This widens base-schema validation; the original union is retained in x-client-original-tagged-union.
